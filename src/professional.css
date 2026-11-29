@@ -287,9 +287,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .payment-proof-name { grid-column: 1 / -1; overflow: hidden; color: #728075; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .scheduled-payment-form .form-error { grid-column: 1 / -1; margin: 0; }
 .scheduled-payment-form .button-primary { justify-self: start; }
-.invoice-actions { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
-.invoice-actions .button-secondary { min-height: 34px; font-size: 9px; }
-.invoice-actions .form-error { margin: 0; }
+.invoice-actions { margin-top: 12px; padding: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 11px; border: 1px solid #d8e6d5; border-radius: 8px; background: linear-gradient(115deg, #f0f7ee, #fbf7ea); }
+.invoice-action-copy { display: flex; align-items: center; gap: 9px; }
+.invoice-action-icon { width: 31px; height: 31px; flex: 0 0 31px; display: grid; place-items: center; border-radius: 7px; background: #e0ecdf; color: var(--green); }
+.invoice-action-copy > span:last-child { display: grid; gap: 3px; }
+.invoice-action-copy b { color: #355542; font-size: 9px; }
+.invoice-action-copy small { color: #7d8c7e; font-size: 8px; }
+.invoice-download-button { min-height: 39px; padding: 0 13px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #24553b; border-radius: 6px; background: var(--green); color: #fff; box-shadow: 0 3px 8px rgba(43, 101, 74, .16); font-size: 9px; font-weight: 700; transition: background .15s, box-shadow .15s, transform .15s; }
+.invoice-download-button:hover:not(:disabled) { transform: translateY(-1px); background: var(--green-dark); box-shadow: 0 5px 12px rgba(43, 101, 74, .22); }
+.invoice-download-button:disabled { cursor: wait; opacity: .68; }
+.invoice-actions .form-error { width: 100%; margin: 0; }
 .document-list { display: grid; gap: 8px; }
 .document-list a { min-height: 49px; padding: 8px 10px; display: flex; align-items: center; gap: 9px; border: 1px solid #e9ede7; border-radius: 6px; color: #5a7660; text-decoration: none; }
 .document-list a:hover { border-color: #c8d8c8; background: #fbfcfa; }
@@ -370,6 +377,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .step-number { width: 22px; height: 22px; flex-basis: 22px; }
   .form-grid, .upload-grid { grid-template-columns: 1fr; gap: 14px; }
   .scheduled-payment-form { grid-template-columns: 1fr; }
+  .invoice-actions { align-items: stretch; }
+  .invoice-action-copy { min-width: 0; }
+  .invoice-download-button { width: 100%; }
   .scheduled-payment-form .payment-reference, .scheduled-payment-form .form-error, .payment-proof-name { grid-column: auto; }
   .field-wide, .review-note { grid-column: auto; }
   .upload-card { min-height: 150px; }

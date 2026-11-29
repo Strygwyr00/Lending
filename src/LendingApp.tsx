@@ -1898,7 +1898,11 @@ function ApplicationDialog({
               <>
                 {hasDisbursementDate && (
                   <div className="invoice-actions">
-                    <button className="button-secondary" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
+                    <div className="invoice-action-copy">
+                      <span className="invoice-action-icon"><FileCheck2 size={16} /></span>
+                      <span><b>Loan invoice is ready</b><small>Approved terms and scheduled payments in a PDF.</small></span>
+                    </div>
+                    <button className="invoice-download-button" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
                       <ArrowDownToLine size={15} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
                     </button>
                     {invoiceError && <p className="form-error" role="alert">{invoiceError}</p>}
