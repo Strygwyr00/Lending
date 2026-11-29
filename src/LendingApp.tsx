@@ -33,7 +33,7 @@ type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
 type InterestBasis = 'monthly' | 'total'
 type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
-type AdminView = 'Overview' | 'Applications' | 'Clients' | 'History'
+type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'History'
 
 const applicationTermsVersion = 'application-v1'
 
@@ -698,6 +698,10 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [paymentsLoading, setPaymentsLoading] = useState(false)
   const [paymentError, setPaymentError] = useState('')
   const [paymentLoadError, setPaymentLoadError] = useState('')
+  const [paymentHistory, setPaymentHistory] = useState<PaymentRecord[]>([])
+  const [paymentHistoryLoading, setPaymentHistoryLoading] = useState(false)
+  const [paymentHistoryError, setPaymentHistoryError] = useState('')
+  const [paymentSearch, setPaymentSearch] = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -748,6 +752,33 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setLoading(false)
   }, [])
 
+  const loadPaymentHistory = useCallback(async () => {
+    if (!supabase) return
+    setPaymentHistoryLoading(true)
+    setPaymentHistoryError('')
+    const pageSize = 500
+    const allPayments: PaymentRecord[] = []
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from('payments')
+        .select('id, loan_id, amount, payment_date, scheduled_due_date, reference, proof_path, recorded_by, created_at')
+        .order('payment_date', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + pageSize - 1)
+      if (error) {
+        setPaymentHistoryError(error.message)
+        setPaymentHistory([])
+        setPaymentHistoryLoading(false)
+        return
+      }
+      const page = (data ?? []) as PaymentRecord[]
+      allPayments.push(...page)
+      if (page.length < pageSize) break
+    }
+    setPaymentHistory(allPayments)
+    setPaymentHistoryLoading(false)
+  }, [])
+
   useEffect(() => {
     if (isAdmin !== true || !supabase) return
     void loadApplications()
@@ -758,6 +789,16 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       .subscribe()
     return () => { void supabase?.removeChannel(channel) }
   }, [isAdmin, loadApplications])
+
+  useEffect(() => {
+    if (isAdmin !== true || view !== 'Payments' || !supabase) return
+    void loadPaymentHistory()
+    const channel = supabase
+      .channel('admin-payment-history')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => { void loadPaymentHistory() })
+      .subscribe()
+    return () => { void supabase?.removeChannel(channel) }
+  }, [isAdmin, loadPaymentHistory, view])
 
   const activeApplications = useMemo(
     () => applications.filter(({ clients }) => clients.archived_at === null),
@@ -775,6 +816,27 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       `${client.first_name} ${client.last_name} ${client.email} ${client.contact_number} ${id}`.toLowerCase().includes(query),
     )
   }, [activeApplications, applications, search, view])
+
+  const applicationsById = useMemo(
+    () => new Map(applications.map((application) => [application.id, application])),
+    [applications],
+  )
+
+  const visiblePaymentHistory = useMemo(() => {
+    const query = paymentSearch.trim().toLowerCase()
+    if (!query) return paymentHistory
+    return paymentHistory.filter((payment) => {
+      const client = applicationsById.get(payment.loan_id)?.clients
+      const searchable = [
+        payment.loan_id,
+        payment.reference ?? '',
+        payment.amount,
+        client?.first_name ?? '',
+        client?.last_name ?? '',
+      ].join(' ').toLowerCase()
+      return searchable.includes(query)
+    })
+  }, [applicationsById, paymentHistory, paymentSearch])
 
   async function openDetails(application: LoanRecord) {
     const requestId = ++detailsRequest.current
@@ -1083,8 +1145,16 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         <Brand />
         <div className="workspace-label">WORKSPACE</div>
         <nav className="admin-nav" aria-label="Admin navigation">
-          {(['Overview', 'Applications', 'Clients', 'History'] as const).map((item) => {
-            const Icon = item === 'Overview' ? LayoutDashboard : item === 'Applications' ? FileCheck2 : item === 'Clients' ? Users : Archive
+          {(['Overview', 'Applications', 'Clients', 'Payments', 'History'] as const).map((item) => {
+            const Icon = item === 'Overview'
+              ? LayoutDashboard
+              : item === 'Applications'
+                ? FileCheck2
+                : item === 'Clients'
+                  ? Users
+                  : item === 'Payments'
+                    ? Banknote
+                    : Archive
             return <button key={item} className={view === item ? 'admin-nav-item active' : 'admin-nav-item'} onClick={() => setView(item)}><Icon size={17} /><span>{item}</span>{item === 'Applications' && pendingCount > 0 && <i>{pendingCount}</i>}</button>
           })}
         </nav>
@@ -1114,7 +1184,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
               <article className="metric-card"><span className="metric-icon blue"><Banknote size={17} /></span><span className="metric-label">Capital disbursed</span><strong>{formatCents(capitalDisbursedCents)}</strong><small>Approved loans with a start date</small></article>
               <article className="metric-card"><span className="metric-icon green"><CircleDollarSign size={17} /></span><span className="metric-label">Expected total return</span><strong>{formatCents(expectedReturnCents)}</strong><small>Includes {formatCents(projectedInterestCents)} projected interest</small></article>
             </section>
-            <p className="portfolio-note">Portfolio projections do not deduct recorded payments or include fees. Payment receipts are available within each approved loan.</p>
+            <p className="portfolio-note">Portfolio projections do not deduct recorded payments or include fees. Use Payments to match collections by borrower and reference; receipts remain available within each loan.</p>
             <ApplicationTable
               applications={visibleApplications.slice(0, 5)}
               loading={loading}
@@ -1134,6 +1204,19 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
             query={search}
             onQueryChange={setSearch}
             onRefresh={() => { void loadApplications() }}
+          />
+        )}
+
+        {view === 'Payments' && (
+          <PaymentHistoryTable
+            payments={visiblePaymentHistory}
+            applicationsById={applicationsById}
+            loading={paymentHistoryLoading || loading}
+            error={paymentHistoryError}
+            query={paymentSearch}
+            onQueryChange={setPaymentSearch}
+            onRefresh={() => { void loadPaymentHistory() }}
+            onOpen={openDetails}
           />
         )}
 
@@ -1214,9 +1297,9 @@ function ApplicationTable({
       </div>
       <div className="table-scroll">
         <table className="application-table">
-          <thead><tr><th>Applicant</th><th>Loan request</th><th>Payment schedule</th><th>Submitted</th><th>Review status</th></tr></thead>
+          <thead><tr><th>Applicant</th><th>Loan / payment ref</th><th>Loan request</th><th>Payment schedule</th><th>Submitted</th><th>Review status</th></tr></thead>
           <tbody>
-            {loading ? <tr><td className="table-message" colSpan={5}>Loading secure records…</td></tr> : applications.map((application) => {
+            {loading ? <tr><td className="table-message" colSpan={6}>Loading secure records…</td></tr> : applications.map((application) => {
               const { clients: client } = application
               return (
                 <tr
@@ -1235,6 +1318,7 @@ function ApplicationTable({
                   }}
                 >
                   <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email}</small></span></span></td>
+                  <td><span className="loan-reference"><small>LOAN / PAYMENT REF</small><code>{application.id}</code></span></td>
                   <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{termLabel(application.term_code, application.term_months)}</small></span></td>
                   <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</td>
                   <td>{new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
@@ -1245,6 +1329,65 @@ function ApplicationTable({
           </tbody>
         </table>
         {!loading && applications.length === 0 && <div className="empty-table"><span className="empty-icon"><Search size={18} /></span><b>No applications found</b><span>New client applications will appear here.</span></div>}
+      </div>
+    </section>
+  )
+}
+
+function PaymentHistoryTable({
+  payments,
+  applicationsById,
+  loading,
+  error,
+  query,
+  onQueryChange,
+  onRefresh,
+  onOpen,
+}: {
+  payments: PaymentRecord[]
+  applicationsById: Map<string, LoanRecord>
+  loading: boolean
+  error: string
+  query: string
+  onQueryChange: (value: string) => void
+  onRefresh: () => void
+  onOpen: (application: LoanRecord) => void
+}) {
+  return (
+    <section className="applications-panel">
+      <div className="panel-heading">
+        <div><p className="eyebrow">Payment records</p><h2>Payment history</h2></div>
+        <div className="panel-tools">
+          <label className="search-control"><Search size={16} /><input value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="Search name or reference" /></label>
+          <button className="refresh-button" onClick={onRefresh}>Refresh</button>
+        </div>
+      </div>
+      {error && <p className="admin-error payment-history-error" role="alert">{error}</p>}
+      <div className="table-scroll">
+        <table className="application-table payment-history-table">
+          <thead><tr><th>Borrower</th><th>Loan / payment ref</th><th>Amount paid</th><th>Paid on</th><th>Installment due</th><th>Receipt reference</th><th>Proof</th><th></th></tr></thead>
+          <tbody>
+            {loading
+              ? <tr><td className="table-message" colSpan={8}>Loading payment records…</td></tr>
+              : payments.map((payment) => {
+                const application = applicationsById.get(payment.loan_id)
+                const client = application?.clients
+                return (
+                  <tr key={payment.id}>
+                    <td><span className="applicant-cell"><i>{client ? initials(client.first_name, client.last_name) : '?'}</i><span><b>{client ? `${client.first_name} ${client.last_name}` : 'Client record unavailable'}</b><small>{client?.email ?? payment.loan_id}</small></span></span></td>
+                    <td><span className="loan-reference"><small>LOAN / PAYMENT REF</small><code>{payment.loan_id}</code></span></td>
+                    <td><b className="payment-amount">{pesos(payment.amount)}</b></td>
+                    <td>{new Date(payment.payment_date).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                    <td>{payment.scheduled_due_date ? formatDateOnly(payment.scheduled_due_date) : 'Unscheduled'}</td>
+                    <td>{payment.reference || '—'}</td>
+                    <td><span className={payment.proof_path ? 'payment-proof-status attached' : 'payment-proof-status'}>{payment.proof_path ? 'Attached' : 'None'}</span></td>
+                    <td><button className="payment-open-button" disabled={!application} onClick={() => application && onOpen(application)}>View loan</button></td>
+                  </tr>
+                )
+              })}
+          </tbody>
+        </table>
+        {!loading && payments.length === 0 && <div className="empty-table"><span className="empty-icon"><Banknote size={18} /></span><b>{error ? 'Payments could not be loaded' : query ? 'No matching payments' : 'No payments recorded yet'}</b><span>{error ? 'Refresh to try loading payment records again.' : 'Recorded payments will appear here with the borrower and loan reference.'}</span></div>}
       </div>
     </section>
   )
@@ -1487,8 +1630,11 @@ function ApplicationDialog({
       pdf.setFontSize(10)
       pdf.text('LOAN INVOICE & REPAYMENT SCHEDULE', pageWidth - margin, 17, { align: 'right' })
       pdf.setFont('helvetica', 'normal')
-      pdf.setFontSize(8)
-      pdf.text(`Reference ${application.id}`, pageWidth - margin, 24, { align: 'right' })
+      pdf.setFontSize(6)
+      pdf.text('PAYMENT REFERENCE · INCLUDE WHEN PAYING', pageWidth - margin, 24, { align: 'right' })
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(10)
+      pdf.text(application.id, pageWidth - margin, 31, { align: 'right' })
 
       const drawField = (label: string, value: string, x: number, rowY: number, labelWidth = 31) => {
         pdf.setFont('helvetica', 'bold')
@@ -1606,7 +1752,7 @@ function ApplicationDialog({
       y += 5
       const terms = [
         '1. The borrower acknowledges the principal, total interest rate, total repayment amount, and due dates shown in this invoice.',
-        '2. The borrower agrees to pay each installment by its scheduled due date using the payment method confirmed by E-Loan.',
+        `2. The borrower agrees to pay each installment by its scheduled due date using the payment method confirmed by E-Loan and include loan reference ${application.id}.`,
         '3. The interest shown is the total flat interest for this loan. This invoice does not add undisclosed fees or penalties; any additional charge must be separately disclosed in a lawful written agreement.',
         '4. A payment is credited when received and recorded by E-Loan. The borrower should keep payment confirmations and promptly report any discrepancy.',
         '5. Any change to the amount, rate, or schedule must be agreed to in writing by both parties. The borrower should contact E-Loan before a due date if unable to pay as scheduled.',
@@ -1716,7 +1862,7 @@ function ApplicationDialog({
               </ol>
             ) : <p className="documents-loading">No notes yet.</p>}
           </section>
-          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div></section>
+          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Loan / payment reference</small><strong className="loan-reference-value">{application.id}</strong></div><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div><p className="calculation-note">Give the payment reference above when making a payment so it can be matched to this loan.</p></section>
           <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_signer_name && client.terms_accepted_at ? <div className="loan-summary projection-summary"><div><small>Signed by</small><strong>{client.terms_signer_name}</strong></div><div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms signature was recorded for this application.</p>}</section>
           <section className="detail-section">
             <h3>{isPending ? 'Approval terms and projected return' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>

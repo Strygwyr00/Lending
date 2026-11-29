@@ -205,6 +205,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .applicant-cell > span, .loan-cell { display: grid; gap: 4px; }
 .applicant-cell b, .loan-cell b { color: #425247; font-size: 10px; font-weight: 600; }
 .applicant-cell small, .loan-cell small { color: #99a299; font-size: 8px; }
+.loan-reference { display: grid; gap: 4px; }
+.loan-reference small { color: #99a299; font-size: 7px; letter-spacing: .3px; }
+.loan-reference code { color: #3e5846; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 9px; font-weight: 700; }
+.loan-reference-value { overflow-wrap: anywhere; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px !important; }
+.payment-history-table { min-width: 1030px; }
+.payment-history-table tbody td { height: 66px; }
+.payment-amount { color: #3e5846; font-size: 10px; }
+.payment-proof-status { color: #9ba49b; font-size: 8px; }
+.payment-proof-status.attached { color: #42774f; font-weight: 600; }
+.payment-open-button { padding: 6px 9px; border: 1px solid #dfe8dc; border-radius: 5px; background: #f7faf5; color: #52705a; font-size: 8px; font-weight: 600; white-space: nowrap; }
+.payment-open-button:hover:not(:disabled) { border-color: #b7cbb4; background: #eef5eb; }
+.payment-open-button:disabled { cursor: not-allowed; opacity: .55; }
+.payment-history-error { margin: 0 16px 12px; }
 .status-pill { width: fit-content; min-height: 22px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 20px; font-size: 8px; font-weight: 700; text-transform: capitalize; }
 .status-pill.pending { background: #f6f0df; color: #987b41; }
 .status-pill.approved { background: #e8f2e7; color: #42774f; }
@@ -369,8 +382,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .admin-sidebar { padding: 11px 12px; gap: 10px; }
   .admin-sidebar > .brand { gap: 6px; font-size: 14px; }
   .admin-sidebar > .brand .brand-light { display: none; }
-  .admin-nav { gap: 0; }
-  .admin-nav-item { padding: 0 6px; gap: 4px; font-size: 8px; }
+  .admin-nav { min-width: 0; flex: 1 1 auto; gap: 0; overflow-x: auto; }
+  .admin-nav-item { flex: 0 0 auto; padding: 0 6px; gap: 4px; font-size: 8px; }
   .admin-nav-item svg { display: none; }
   .admin-main { padding: 20px 13px 30px; }
   .admin-topbar h1 { font-size: 24px; }
@@ -395,8 +408,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .application-table th { padding-inline: 9px; font-size: 7px; }
   .application-table th:first-child, .application-table td:first-child { padding-left: 11px; }
   .application-table td { padding-inline: 9px; }
-  .application-table td:nth-child(4) { display: none; }
-  .application-table th:nth-child(4) { display: none; }
+  .application-table:not(.payment-history-table) td:nth-child(5) { display: none; }
+  .application-table:not(.payment-history-table) th:nth-child(5) { display: none; }
   .applicant-cell { gap: 6px; }
   .applicant-cell > i { width: 25px; height: 25px; flex-basis: 25px; }
   .applicant-cell b, .loan-cell b { font-size: 8px; }
