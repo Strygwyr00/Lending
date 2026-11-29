@@ -209,8 +209,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .loan-reference small { color: #99a299; font-size: 7px; letter-spacing: .3px; }
 .loan-reference code { color: #3e5846; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 9px; font-weight: 700; }
 .loan-reference-value { overflow-wrap: anywhere; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px !important; }
-.payment-history-table { min-width: 1030px; }
+.payment-history-table { width: 100%; min-width: 0; table-layout: fixed; }
+.payment-history-table th, .payment-history-table td { overflow: hidden; padding-inline: 8px; text-overflow: ellipsis; }
+.payment-history-table th:nth-child(1) { width: 27%; }
+.payment-history-table th:nth-child(2) { width: 14%; }
+.payment-history-table th:nth-child(3) { width: 19%; }
+.payment-history-table th:nth-child(4) { width: 14%; }
+.payment-history-table th:nth-child(5) { width: 16%; }
+.payment-history-table th:nth-child(6) { width: 10%; }
 .payment-history-table tbody td { height: 66px; }
+.payment-history-table .applicant-cell > span { min-width: 0; overflow: hidden; }
+.payment-client-id { overflow: hidden; color: #7f8e80 !important; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 7px !important; text-overflow: ellipsis; }
 .payment-amount { color: #3e5846; font-size: 10px; }
 .payment-proof-status { color: #9ba49b; font-size: 8px; }
 .payment-open-button { padding: 6px 9px; border: 1px solid #dfe8dc; border-radius: 5px; background: #f7faf5; color: #52705a; font-size: 8px; font-weight: 600; white-space: nowrap; }
@@ -359,6 +368,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .admin-nav-item svg { width: 15px; }
   .admin-nav-item i { min-width: 16px; height: 16px; padding: 0 3px; }
   .admin-main { padding: 23px 20px 36px; }
+  .payment-history-table th:nth-child(5), .payment-history-table td:nth-child(5) { display: none; }
+  .payment-history-table th:nth-child(1) { width: 33%; }
+  .payment-history-table th:nth-child(2) { width: 15%; }
+  .payment-history-table th:nth-child(3) { width: 20%; }
+  .payment-history-table th:nth-child(4) { width: 16%; }
+  .payment-history-table th:nth-child(6) { width: 16%; }
 }
 @media (max-width: 540px) {
   .client-header { height: 62px; padding-inline: 18px; }
@@ -421,6 +436,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .application-table td { padding-inline: 9px; }
   .application-table:not(.payment-history-table) td:nth-child(5) { display: none; }
   .application-table:not(.payment-history-table) th:nth-child(5) { display: none; }
+  .payment-history-table th:nth-child(4), .payment-history-table td:nth-child(4) { display: none; }
+  .payment-history-table th:nth-child(1) { width: 42%; }
+  .payment-history-table th:nth-child(2) { width: 20%; }
+  .payment-history-table th:nth-child(3) { width: 23%; }
+  .payment-history-table th:nth-child(6) { width: 15%; }
+  .payment-history-table th, .payment-history-table td { padding-inline: 4px; }
+  .payment-history-table td:first-child { padding-left: 8px; }
+  .payment-history-table .applicant-cell > span > small:not(.payment-client-id) { display: none; }
+  .payment-history-table .payment-proof-link { padding: 4px 2px; font-size: 7px; }
   .applicant-cell { gap: 6px; }
   .applicant-cell > i { width: 25px; height: 25px; flex-basis: 25px; }
   .applicant-cell b, .loan-cell b { font-size: 8px; }
