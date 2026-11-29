@@ -27,6 +27,8 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from './lib/supabase'
 
 type ClientStatus = 'pending' | 'approved' | 'rejected'
+type PaymentFrequency = 'weekly' | 'monthly_day' | 'twice_monthly'
+type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients'
 
 type ClientRecord = {
@@ -46,11 +48,14 @@ type ClientRecord = {
 type LoanRecord = {
   id: string
   client_id: string
-  principal_amount: number
-  interest_rate: number
+  principal_amount: number | string
+  interest_rate: number | string
   term_months: number
+  payment_frequency: PaymentFrequency
+  payment_day: number | null
+  disbursed_at: string | null
   purpose: string | null
-  status: string
+  status: LoanStatus
   created_at: string
   clients: ClientRecord
 }
@@ -63,7 +68,14 @@ type FormValues = {
   address: string
   amount: string
   term: string
+  paymentFrequency: string
+  paymentDay: string
   purpose: string
+}
+
+type ScheduledPayment = {
+  dueDate: string
+  amountCents: bigint
 }
 
 type DocumentLinks = {
@@ -79,6 +91,8 @@ const initialForm: FormValues = {
   address: '',
   amount: '',
   term: '',
+  paymentFrequency: 'monthly_day',
+  paymentDay: '15',
   purpose: '',
 }
 
@@ -99,9 +113,133 @@ function moneyToDecimal(value: string) {
   return `${BigInt(whole).toString()}.${fraction.padEnd(2, '0')}`
 }
 
+function decimalToCents(value: number | string) {
+  const normalized = String(value).trim()
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) {
+    throw new Error('A monetary value must have no more than two decimal places.')
+  }
+  const [whole, fraction = ''] = normalized.split('.')
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
+}
+
+function formatCents(cents: bigint) {
+  const absolute = cents < 0n ? -cents : cents
+  const whole = (absolute / 100n).toLocaleString('en-PH')
+  const fraction = String(absolute % 100n).padStart(2, '0')
+  return `${cents < 0n ? '-' : ''}₱${whole}.${fraction}`
+}
+
 function pesos(value: number | string) {
-  const amount = Number(value)
-  return `₱${amount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return formatCents(decimalToCents(value))
+}
+
+function rateLabel(value: number | string) {
+  const rateCents = decimalToCents(value)
+  return `${rateCents / 100n}.${String(rateCents % 100n).padStart(2, '0')}%`
+}
+
+function calculateInterestCents(principal: number | string, monthlyRate: number | string, termMonths: number) {
+  const numerator = decimalToCents(principal) * decimalToCents(monthlyRate) * BigInt(termMonths)
+  return (numerator + 5000n) / 10000n
+}
+
+function parseDateOnly(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return null
+  const [, yearText, monthText, dayText] = match
+  const year = Number(yearText)
+  const month = Number(monthText) - 1
+  const day = Number(dayText)
+  const date = new Date(Date.UTC(year, month, day))
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) return null
+  return date
+}
+
+function dateOnlyValue(date: Date) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+}
+
+function formatDateOnly(value: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }) {
+  const date = parseDateOnly(value)
+  return date ? date.toLocaleDateString('en-PH', { ...options, timeZone: 'UTC' }) : value
+}
+
+function localDateInputValue() {
+  const today = new Date()
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+}
+
+function addMonthsClamped(date: Date, months: number) {
+  const monthIndex = date.getUTCFullYear() * 12 + date.getUTCMonth() + months
+  const year = Math.floor(monthIndex / 12)
+  const month = monthIndex % 12
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay)))
+}
+
+function createPaymentSchedule(
+  disbursedAt: string,
+  frequency: PaymentFrequency,
+  paymentDay: number | null,
+  termMonths: number,
+  totalCents: bigint,
+): ScheduledPayment[] {
+  const start = parseDateOnly(disbursedAt)
+  if (!start) return []
+  const maturity = addMonthsClamped(start, termMonths)
+  const dates: Date[] = []
+
+  if (frequency === 'weekly') {
+    for (let date = new Date(start.getTime() + 7 * 86400000); date <= maturity; date = new Date(date.getTime() + 7 * 86400000)) {
+      dates.push(date)
+    }
+  } else if (frequency === 'monthly_day' && paymentDay !== null && paymentDay >= 1 && paymentDay <= 28) {
+    for (let offset = 0; offset <= termMonths; offset += 1) {
+      const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth() + offset
+      const date = new Date(Date.UTC(Math.floor(monthIndex / 12), monthIndex % 12, paymentDay))
+      if (date > start && date <= maturity) dates.push(date)
+    }
+  } else if (frequency === 'twice_monthly') {
+    for (let offset = 0; offset <= termMonths; offset += 1) {
+      const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth() + offset
+      const year = Math.floor(monthIndex / 12)
+      const month = monthIndex % 12
+      const monthEnd = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+      for (const day of [15, monthEnd]) {
+        const date = new Date(Date.UTC(year, month, day))
+        if (date > start && date <= maturity) dates.push(date)
+      }
+    }
+  }
+
+  dates.sort((left, right) => left.getTime() - right.getTime())
+  const uniqueDates = dates.filter((date, index) => index === 0 || date.getTime() !== dates[index - 1].getTime())
+  if (uniqueDates.length === 0) return []
+
+  const installmentCount = BigInt(uniqueDates.length)
+  const baseCents = totalCents / installmentCount
+  const extraCents = totalCents % installmentCount
+  return uniqueDates.map((date, index) => ({
+    dueDate: dateOnlyValue(date),
+    amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
+  }))
+}
+
+function paymentFrequencyLabel(frequency: PaymentFrequency, paymentDay: number | null) {
+  if (frequency === 'weekly') return 'Weekly'
+  if (frequency === 'twice_monthly') return 'Twice monthly (15th & month-end)'
+  if (paymentDay === null) return 'Monthly'
+  const lastTwoDigits = paymentDay % 100
+  const suffix = lastTwoDigits >= 11 && lastTwoDigits <= 13
+    ? 'th'
+    : paymentDay % 10 === 1
+      ? 'st'
+      : paymentDay % 10 === 2
+        ? 'nd'
+        : paymentDay % 10 === 3
+          ? 'rd'
+          : 'th'
+  return `Monthly on the ${paymentDay}${suffix}`
 }
 
 function initials(firstName: string, lastName: string) {
@@ -214,6 +352,8 @@ function ClientGateway() {
         p_selfie_path: selfiePath,
         p_principal_amount: moneyToDecimal(form.amount),
         p_term_months: Number(form.term),
+        p_payment_frequency: form.paymentFrequency,
+        p_payment_day: form.paymentFrequency === 'monthly_day' ? Number(form.paymentDay) : null,
         p_purpose: form.purpose.trim(),
       })
       if (application.error) throw application.error
@@ -330,8 +470,10 @@ function ClientGateway() {
               <div className="form-grid">
                 <label className="field">Amount requested<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
                 <label className="field">Repayment period<select required value={form.term} onChange={(event) => update('term', event.target.value)}><option value="" disabled>Select a term</option><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
+                <label className="field">Payment frequency<select required value={form.paymentFrequency} onChange={(event) => update('paymentFrequency', event.target.value)}><option value="weekly">Every week</option><option value="monthly_day">Monthly on a chosen day</option><option value="twice_monthly">Twice a month (15th &amp; month-end)</option></select></label>
+                {form.paymentFrequency === 'monthly_day' && <label className="field">Monthly payment day<input required type="number" min="1" max="28" step="1" value={form.paymentDay} onChange={(event) => update('paymentDay', event.target.value)} /></label>}
                 <label className="field field-wide">Purpose of loan<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="A brief note about what the loan will help you with" maxLength={500} /></label>
-                <div className="review-note"><ShieldCheck size={18} /><span>Submitting this request does not guarantee approval. Our team will contact you before any loan is finalized.</span></div>
+                <div className="review-note"><ShieldCheck size={18} /><span>Your selected schedule is a preference. Staff confirm the interest rate and actual first payment date when the loan is approved and disbursed.</span></div>
               </div>
             )}
 
@@ -401,6 +543,11 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [updating, setUpdating] = useState(false)
   const [actionError, setActionError] = useState('')
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
+  const [defaultInterestRate, setDefaultInterestRate] = useState<number | string>(10)
+  const [rateInput, setRateInput] = useState('10')
+  const [savingRate, setSavingRate] = useState(false)
+  const [rateError, setRateError] = useState('')
+  const [rateSaved, setRateSaved] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -419,21 +566,51 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     return () => { active = false }
   }, [session.user.id])
 
+  useEffect(() => {
+    if (isAdmin !== true || !supabase) return
+    let active = true
+    async function loadLendingSettings() {
+      const { data, error } = await supabase
+        .from('lending_settings')
+        .select('default_monthly_interest_rate')
+        .eq('id', 1)
+        .single()
+      if (!active) return
+      if (error) {
+        setRateError(error.message)
+        return
+      }
+      setDefaultInterestRate(data.default_monthly_interest_rate)
+      setRateInput(String(data.default_monthly_interest_rate))
+    }
+    void loadLendingSettings()
+    return () => { active = false }
+  }, [isAdmin])
+
   const loadApplications = useCallback(async () => {
     if (!supabase) return
     setLoading(true)
     setLoadError('')
-    const { data, error } = await supabase
-      .from('loans')
-      .select('id, client_id, principal_amount, interest_rate, term_months, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, status, created_at)')
-      .order('created_at', { ascending: false })
-      .limit(500)
-    if (error) {
-      setLoadError(error.message)
-      setApplications([])
-    } else {
-      setApplications((data ?? []) as unknown as LoanRecord[])
+    const pageSize = 500
+    const allApplications: LoanRecord[] = []
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from('loans')
+        .select('id, client_id, principal_amount, interest_rate, term_months, payment_frequency, payment_day, disbursed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, status, created_at)')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + pageSize - 1)
+      if (error) {
+        setLoadError(error.message)
+        setApplications([])
+        setLoading(false)
+        return
+      }
+      const page = (data ?? []) as unknown as LoanRecord[]
+      allApplications.push(...page)
+      if (page.length < pageSize) break
     }
+    setApplications(allApplications)
     setLoading(false)
   }, [])
 
@@ -454,6 +631,34 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       `${client.first_name} ${client.last_name} ${client.email} ${client.contact_number} ${id}`.toLowerCase().includes(query),
     )
   }, [applications, search])
+
+  async function saveDefaultRate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!supabase) return
+    setSavingRate(true)
+    setRateError('')
+    setRateSaved(false)
+    try {
+      const normalizedRate = moneyToDecimal(rateInput)
+      if (decimalToCents(normalizedRate) > 99999n) {
+        throw new Error('Enter a rate of 999.99% or less.')
+      }
+      const { data, error } = await supabase
+        .from('lending_settings')
+        .update({ default_monthly_interest_rate: normalizedRate, updated_at: new Date().toISOString() })
+        .eq('id', 1)
+        .select('default_monthly_interest_rate')
+        .single()
+      if (error) throw error
+      setDefaultInterestRate(data.default_monthly_interest_rate)
+      setRateInput(String(data.default_monthly_interest_rate))
+      setRateSaved(true)
+    } catch (cause) {
+      setRateError(getErrorMessage(cause, 'Unable to save the default interest rate.'))
+    } finally {
+      setSavingRate(false)
+    }
+  }
 
   async function openDetails(application: LoanRecord) {
     setSelected(application)
@@ -480,18 +685,52 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     })
   }
 
-  async function updateStatus(status: Exclude<ClientStatus, 'pending'>) {
+  async function updateStatus(status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) {
     if (!supabase || !selected) return
+    let normalizedRate: string | null = null
+    if (status === 'approved') {
+      try {
+        if (!interestRate || !disbursedAt || !parseDateOnly(disbursedAt)) {
+          throw new Error('Enter a valid monthly rate and disbursement date.')
+        }
+        normalizedRate = moneyToDecimal(interestRate)
+        if (decimalToCents(normalizedRate) > 99999n) {
+          throw new Error('Enter a monthly rate of 999.99% or less.')
+        }
+      } catch (cause) {
+        setActionError(getErrorMessage(cause, 'Check the interest rate and disbursement date.'))
+        return
+      }
+    }
     setUpdating(true)
     setActionError('')
-    const { error } = await supabase.from('clients').update({ status }).eq('id', selected.client_id)
+    const { error } = await supabase.rpc('review_loan_application', {
+      p_loan_id: selected.id,
+      p_client_status: status,
+      p_interest_rate: normalizedRate,
+      p_disbursed_at: status === 'approved' ? disbursedAt ?? null : null,
+    })
     if (error) {
       setActionError(error.message)
     } else {
       setApplications((current) => current.map((item) => item.client_id === selected.client_id
-        ? { ...item, clients: { ...item.clients, status } }
+        ? {
+          ...item,
+          ...(status === 'approved' && normalizedRate && disbursedAt
+            ? { interest_rate: normalizedRate, disbursed_at: disbursedAt, status: 'active' as const }
+            : {}),
+          clients: { ...item.clients, status },
+        }
         : item))
-      setSelected((current) => current ? { ...current, clients: { ...current.clients, status } } : current)
+      setSelected((current) => current
+        ? {
+          ...current,
+          ...(status === 'approved' && normalizedRate && disbursedAt
+            ? { interest_rate: normalizedRate, disbursed_at: disbursedAt, status: 'active' as const }
+            : {}),
+          clients: { ...current.clients, status },
+        }
+        : current)
     }
     setUpdating(false)
   }
@@ -504,7 +743,13 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   }
 
   const pendingCount = applications.filter(({ clients }) => clients.status === 'pending').length
-  const totalRequested = applications.reduce((sum, application) => sum + Number(application.principal_amount), 0)
+  const disbursedApplications = applications.filter(({ clients, disbursed_at }) => clients.status === 'approved' && disbursed_at !== null)
+  const capitalDisbursedCents = disbursedApplications.reduce((sum, application) => sum + decimalToCents(application.principal_amount), 0n)
+  const projectedInterestCents = disbursedApplications.reduce(
+    (sum, application) => sum + calculateInterestCents(application.principal_amount, application.interest_rate, application.term_months),
+    0n,
+  )
+  const expectedReturnCents = capitalDisbursedCents + projectedInterestCents
 
   if (isAdmin === null) {
     return <main className="admin-loading"><span className="loading-mark"><CircleDollarSign size={21} /></span><p>Checking staff access…</p></main>
@@ -544,11 +789,24 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
               <div><span className="welcome-icon"><Banknote size={19} /></span><div><b>Application overview</b><p>Review new requests and keep client information in one place.</p></div></div>
               <button className="button-primary button-compact" onClick={() => setView('Applications')}>View applications <ArrowRight size={15} /></button>
             </section>
+            <section className="interest-setting-panel">
+              <div><b>Default monthly interest</b><p>Used to prefill the rate when reviewing a new application. You can adjust each approval separately.</p></div>
+              <div className="rate-setting-control">
+                <form className="rate-setting-form" onSubmit={(event) => { void saveDefaultRate(event) }}>
+                  <label className="field">Monthly rate (%)<input required type="number" min="0" max="999.99" step="0.01" value={rateInput} onChange={(event) => { setRateInput(event.target.value); setRateSaved(false) }} /></label>
+                  <button className="button-primary button-compact" type="submit" disabled={savingRate}>{savingRate ? 'Saving…' : 'Save default'}</button>
+                </form>
+                {rateError && <p className="rate-setting-message form-error" role="alert">{rateError}</p>}
+                {rateSaved && <p className="rate-setting-message rate-setting-success" role="status">Default rate saved.</p>}
+              </div>
+            </section>
             <section className="metric-grid">
               <article className="metric-card"><span className="metric-icon green"><Users size={17} /></span><span className="metric-label">Total applicants</span><strong>{applications.length}</strong><small>All submitted applications</small></article>
               <article className="metric-card"><span className="metric-icon gold"><Clock3 size={17} /></span><span className="metric-label">Awaiting review</span><strong>{pendingCount}</strong><small>Applications need attention</small></article>
-              <article className="metric-card"><span className="metric-icon blue"><CircleDollarSign size={17} /></span><span className="metric-label">Amount requested</span><strong>{pesos(totalRequested)}</strong><small>Across all applications</small></article>
+              <article className="metric-card"><span className="metric-icon blue"><Banknote size={17} /></span><span className="metric-label">Capital disbursed</span><strong>{formatCents(capitalDisbursedCents)}</strong><small>Approved loans with a start date</small></article>
+              <article className="metric-card"><span className="metric-icon green"><CircleDollarSign size={17} /></span><span className="metric-label">Expected total return</span><strong>{formatCents(expectedReturnCents)}</strong><small>Includes {formatCents(projectedInterestCents)} projected interest</small></article>
             </section>
+            <p className="portfolio-note">Projected totals exclude recorded payments and fees; collections are not yet tracked in this dashboard.</p>
             <ApplicationTable
               applications={visibleApplications.slice(0, 5)}
               loading={loading}
@@ -578,8 +836,9 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         documentError={documentError}
         actionError={actionError}
         updating={updating}
+        defaultInterestRate={defaultInterestRate}
         onClose={() => setSelected(null)}
-        onStatusChange={(status) => { void updateStatus(status) }}
+        onStatusChange={(status, rate, date) => { void updateStatus(status, rate, date) }}
       />}
     </main>
   )
@@ -623,9 +882,9 @@ function ApplicationTable({
       </div>
       <div className="table-scroll">
         <table className="application-table">
-          <thead><tr><th>Applicant</th><th>Loan request</th><th>Submitted</th><th>Review status</th></tr></thead>
+          <thead><tr><th>Applicant</th><th>Loan request</th><th>Payment schedule</th><th>Submitted</th><th>Review status</th></tr></thead>
           <tbody>
-            {loading ? <tr><td className="table-message" colSpan={4}>Loading secure records…</td></tr> : applications.map((application) => {
+            {loading ? <tr><td className="table-message" colSpan={5}>Loading secure records…</td></tr> : applications.map((application) => {
               const { clients: client } = application
               return (
                 <tr
@@ -645,6 +904,7 @@ function ApplicationTable({
                 >
                   <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email}</small></span></span></td>
                   <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{application.term_months} {application.term_months === 1 ? 'month' : 'months'}</small></span></td>
+                  <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</td>
                   <td>{new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
                   <td><span className={`status-pill ${client.status}`}>{client.status}</span></td>
                 </tr>
@@ -664,6 +924,7 @@ function ApplicationDialog({
   documentError,
   actionError,
   updating,
+  defaultInterestRate,
   onClose,
   onStatusChange,
 }: {
@@ -672,18 +933,91 @@ function ApplicationDialog({
   documentError: string
   actionError: string
   updating: boolean
+  defaultInterestRate: number | string
   onClose: () => void
-  onStatusChange: (status: Exclude<ClientStatus, 'pending'>) => void
+  onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) => void
 }) {
   const { clients: client } = application
+  const [interestRateInput, setInterestRateInput] = useState(String(defaultInterestRate))
+  const [disbursedAtInput, setDisbursedAtInput] = useState(localDateInputValue())
+  const [approvalError, setApprovalError] = useState('')
+  const isPending = client.status === 'pending'
+  const hasDisbursementDate = client.status === 'approved' && application.disbursed_at !== null
+  const scheduleStart = isPending ? disbursedAtInput : application.disbursed_at ?? ''
+  const effectiveRate = isPending ? interestRateInput : hasDisbursementDate ? String(application.interest_rate) : ''
+  const rateIsValid = /^\d{1,3}(?:\.\d{1,2})?$/.test(effectiveRate)
+    && decimalToCents(effectiveRate) <= 99999n
+  const interestCents = rateIsValid
+    ? calculateInterestCents(application.principal_amount, effectiveRate, application.term_months)
+    : null
+  const totalReturnCents = interestCents === null
+    ? null
+    : decimalToCents(application.principal_amount) + interestCents
+  const schedule = totalReturnCents !== null && parseDateOnly(scheduleStart)
+    ? createPaymentSchedule(scheduleStart, application.payment_frequency, application.payment_day, application.term_months, totalReturnCents)
+    : []
+
+  useEffect(() => {
+    setInterestRateInput(String(defaultInterestRate))
+    setDisbursedAtInput(application.disbursed_at ?? localDateInputValue())
+    setApprovalError('')
+  }, [application.id, application.disbursed_at, defaultInterestRate])
+
+  function approveApplication() {
+    setApprovalError('')
+    try {
+      const normalizedRate = moneyToDecimal(interestRateInput)
+      if (decimalToCents(normalizedRate) > 99999n) {
+        throw new Error('Enter a monthly rate of 999.99% or less.')
+      }
+      if (!parseDateOnly(disbursedAtInput)) {
+        throw new Error('Enter a valid disbursement date.')
+      }
+      onStatusChange('approved', normalizedRate, disbursedAtInput)
+    } catch (cause) {
+      setApprovalError(getErrorMessage(cause, 'Check the interest rate and disbursement date.'))
+    }
+  }
+
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section className="application-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
         <header className="dialog-header"><div><p className="eyebrow">Application review</p><h2 id="dialog-title">{client.first_name} {client.last_name}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close details"><X size={19} /></button></header>
         <div className="dialog-content">
-          <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span></div>
+          <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span>{!isPending && application.disbursed_at && <span>Disbursed {formatDateOnly(application.disbursed_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>}</div>
           <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{client.contact_number}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
-          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Amount requested</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Repayment period</small><strong>{application.term_months} {application.term_months === 1 ? 'month' : 'months'}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div></section>
+          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{application.term_months} {application.term_months === 1 ? 'month' : 'months'}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div></section>
+          <section className="detail-section">
+            <h3>{isPending ? 'Approval terms and projected return' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
+            {isPending ? (
+              <div className="approval-terms">
+                <label className="field">Flat monthly interest rate (%)<input required type="number" min="0" max="999.99" step="0.01" value={interestRateInput} onChange={(event) => { setInterestRateInput(event.target.value); setApprovalError('') }} /></label>
+                <label className="field">Actual disbursement date<input required type="date" value={disbursedAtInput} onChange={(event) => { setDisbursedAtInput(event.target.value); setApprovalError('') }} /></label>
+              </div>
+            ) : hasDisbursementDate ? (
+              <div className="loan-summary projection-summary">
+                <div><small>Monthly rate</small><strong>{rateLabel(application.interest_rate)}</strong></div>
+                <div><small>Disbursed on</small><strong>{application.disbursed_at ? formatDateOnly(application.disbursed_at) : 'Not recorded'}</strong></div>
+              </div>
+            ) : <p className="calculation-note">{client.status === 'approved' ? 'No disbursement date is recorded, so no return or payment schedule is included.' : 'This application was not approved; no repayment schedule was created.'}</p>}
+            {interestCents !== null && totalReturnCents !== null && (
+              <>
+                <div className="return-preview">
+                  <div><small>Projected interest</small><strong>{formatCents(interestCents)}</strong></div>
+                  <div><small>Expected total repayment</small><strong>{formatCents(totalReturnCents)}</strong></div>
+                </div>
+                <p className="calculation-note">Flat, non-compounding interest on original principal. Schedule starts after disbursement; projections exclude fees and collections.</p>
+              </>
+            )}
+            {approvalError && <p className="form-error" role="alert">{approvalError}</p>}
+            {actionError && <p className="form-error" role="alert">{actionError}</p>}
+            {schedule.length > 0 ? (
+              <details className="schedule-details">
+                <summary>{schedule.length} equal scheduled payments · {paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</summary>
+                <ol>{schedule.map((payment) => <li key={payment.dueDate}><span>{formatDateOnly(payment.dueDate, { day: 'numeric', month: 'short', year: 'numeric' })}</span><b>{formatCents(payment.amountCents)}</b></li>)}</ol>
+              </details>
+            ) : isPending && <p className="calculation-note">{!rateIsValid ? 'Enter a valid monthly interest rate to preview the payment schedule.' : 'Enter a valid disbursement date to preview the payment schedule.'}</p>}
+          </section>
           <section className="detail-section"><h3>Identity documents</h3><div className="document-list">
             {documents && <>
               {documents.validId ? <a href={documents.validId} target="_blank" rel="noreferrer"><FileCheck2 size={17} /><span><b>Government ID</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a> : <p className="documents-loading">No ID document saved for this application.</p>}
@@ -691,11 +1025,10 @@ function ApplicationDialog({
             </>}
             {!documents && (documentError ? <p className="document-error" role="alert">{documentError}</p> : <p className="documents-loading">Loading private documents…</p>)}
           </div></section>
-          {actionError && <p className="form-error" role="alert">{actionError}</p>}
         </div>
         <footer className="dialog-footer">
           <button className="button-secondary" onClick={onClose}>Close</button>
-          {client.status === 'pending' && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={() => onStatusChange('approved')}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
+          {isPending && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={approveApplication}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
         </footer>
       </section>
     </div>

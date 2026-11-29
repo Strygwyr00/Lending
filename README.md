@@ -27,7 +27,11 @@ Restart Vite after changing `.env.local`. Never put a Supabase service-role key 
 
 ## Supabase setup
 
-Run `supabase/schema.sql` in the Supabase SQL Editor. It creates the lending tables and policies, a submission function that writes each application atomically, and the private `loan-documents` bucket. Uploaded ID files and selfies have a 10 MB limit; only authorized staff can read them.
+For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql` first; it adds the repayment fields, admin-managed default interest rate, and review function without deleting submitted applications. Apply the migration before deploying frontend changes that use the repayment schedule.
+
+Applicants choose a term in months and a preferred cadence: weekly, monthly on a selected day (1–28), or twice monthly (the 15th and month-end). Staff enter the actual disbursement date and confirm a flat monthly rate when approving. Interest is calculated without compounding on the original principal: `principal × monthly rate × term in months`. Installments start after disbursement and divide the expected total as evenly as possible to the cent.
+
+The admin overview separates disbursed principal from expected repayment and projected interest. These are portfolio projections, not collections or balances: the dashboard does not currently record payments or fees.
 
 Create a staff account in Supabase Authentication. Then promote its profile using the account's user ID:
 
