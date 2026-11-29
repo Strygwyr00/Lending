@@ -215,8 +215,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .payment-proof-status { color: #9ba49b; font-size: 8px; }
 .payment-open-button { padding: 6px 9px; border: 1px solid #dfe8dc; border-radius: 5px; background: #f7faf5; color: #52705a; font-size: 8px; font-weight: 600; white-space: nowrap; }
 .payment-open-button:hover:not(:disabled) { border-color: #b7cbb4; background: #eef5eb; }
-.payment-proof-link { border-color: var(--green-dark); background: var(--green-dark); color: #fff; font-weight: 700; }
-.payment-open-button.payment-proof-link:hover:not(:disabled) { border-color: #173d2b; background: #173d2b; }
+.application-table .payment-open-button.payment-proof-link { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; justify-content: center; min-height: 25px; padding: 6px 9px; border: 1px solid #214f39; border-radius: 5px; background-color: #214f39; color: #fff; font-size: 8px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.application-table .payment-open-button.payment-proof-link:hover:not(:disabled) { border-color: #173d2b; background-color: #173d2b; color: #fff; text-decoration: none; }
 .payment-open-button:disabled { cursor: not-allowed; opacity: .55; }
 .payment-history-error { margin: 0 16px 12px; }
 .status-pill { width: fit-content; min-height: 22px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 20px; font-size: 8px; font-weight: 700; text-transform: capitalize; }
