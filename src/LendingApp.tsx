@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  Archive,
   Banknote,
   Check,
   CheckCircle2,
@@ -31,7 +32,7 @@ type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
 type InterestBasis = 'monthly' | 'total'
 type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
-type AdminView = 'Overview' | 'Applications' | 'Clients'
+type AdminView = 'Overview' | 'Applications' | 'Clients' | 'History'
 
 const applicationTermsVersion = 'application-v1'
 
@@ -48,7 +49,15 @@ type ClientRecord = {
   terms_signer_name: string | null
   terms_version: string | null
   terms_accepted_at: string | null
+  archived_at: string | null
   status: ClientStatus
+  created_at: string
+}
+
+type ClientNote = {
+  id: string
+  client_id: string
+  note: string
   created_at: string
 }
 
@@ -640,9 +649,14 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [selected, setSelected] = useState<LoanRecord | null>(null)
   const [documentLinks, setDocumentLinks] = useState<DocumentLinks | null>(null)
   const [documentError, setDocumentError] = useState('')
+  const [notes, setNotes] = useState<ClientNote[]>([])
+  const [notesLoading, setNotesLoading] = useState(false)
+  const [noteError, setNoteError] = useState('')
+  const [addingNote, setAddingNote] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [actionError, setActionError] = useState('')
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
+  const detailsRequest = useRef(0)
 
   useEffect(() => {
     let active = true
@@ -670,7 +684,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await supabase
         .from('loans')
-        .select('id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code, payment_frequency, payment_day, disbursed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, terms_signer_name, terms_version, terms_accepted_at, status, created_at)')
+        .select('id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code, payment_frequency, payment_day, disbursed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, terms_signer_name, terms_version, terms_accepted_at, archived_at, status, created_at)')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + pageSize - 1)
@@ -699,36 +713,59 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     return () => { void supabase?.removeChannel(channel) }
   }, [isAdmin, loadApplications])
 
+  const activeApplications = useMemo(
+    () => applications.filter(({ clients }) => clients.archived_at === null),
+    [applications],
+  )
+
   const visibleApplications = useMemo(() => {
     const query = search.trim().toLowerCase()
-    return applications.filter(({ clients: client, id }) =>
+    const records = view === 'History'
+      ? applications.filter(({ clients }) => clients.archived_at !== null)
+      : activeApplications
+    return records.filter(({ clients: client, id }) =>
       `${client.first_name} ${client.last_name} ${client.email} ${client.contact_number} ${id}`.toLowerCase().includes(query),
     )
-  }, [applications, search])
+  }, [activeApplications, applications, search, view])
 
   async function openDetails(application: LoanRecord) {
+    const requestId = ++detailsRequest.current
     setSelected(application)
     setDocumentLinks(null)
     setDocumentError('')
+    setNotes([])
+    setNotesLoading(true)
+    setNoteError('')
     setActionError('')
-    if (!supabase) return
-    const [idResult, selfieResult] = await Promise.all([
+    if (!supabase) {
+      setNotesLoading(false)
+      return
+    }
+    const [idResult, selfieResult, notesResult] = await Promise.all([
       application.clients.valid_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.valid_id_url, 60)
         : Promise.resolve(null),
       application.clients.selfie_with_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.selfie_with_id_url, 60)
         : Promise.resolve(null),
+      supabase
+        .from('client_notes')
+        .select('id, client_id, note, created_at')
+        .eq('client_id', application.client_id)
+        .order('created_at', { ascending: false }),
     ])
+    if (requestId !== detailsRequest.current) return
     const failedResult = idResult?.error ?? selfieResult?.error
-    if (failedResult) {
-      setDocumentError(failedResult.message)
-      return
+    if (failedResult) setDocumentError(failedResult.message)
+    else {
+      setDocumentLinks({
+        validId: idResult?.data.signedUrl,
+        selfie: selfieResult?.data.signedUrl,
+      })
     }
-    setDocumentLinks({
-      validId: idResult?.data.signedUrl,
-      selfie: selfieResult?.data.signedUrl,
-    })
+    if (notesResult.error) setNoteError(notesResult.error.message)
+    else setNotes((notesResult.data ?? []) as ClientNote[])
+    setNotesLoading(false)
   }
 
   async function updateStatus(status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) {
@@ -781,6 +818,52 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setUpdating(false)
   }
 
+  async function addClientNote(note: string): Promise<boolean> {
+    if (!supabase || !selected) return false
+    const clientId = selected.client_id
+    const requestId = detailsRequest.current
+    setAddingNote(true)
+    setNoteError('')
+    const { data, error } = await supabase
+      .from('client_notes')
+      .insert({ client_id: clientId, created_by: session.user.id, note })
+      .select('id, client_id, note, created_at')
+      .single()
+    if (requestId === detailsRequest.current && error) {
+      setNoteError(error.message)
+    } else if (requestId === detailsRequest.current) {
+      setNotes((current) => [data as ClientNote, ...current])
+    }
+    setAddingNote(false)
+    return !error && requestId === detailsRequest.current
+  }
+
+  async function archiveClient() {
+    if (!supabase || !selected || selected.clients.archived_at) return
+    if (!window.confirm('Archive this applicant? The application and notes will remain in History.')) return
+    const clientId = selected.client_id
+    const requestId = detailsRequest.current
+    setUpdating(true)
+    setActionError('')
+    const { data, error } = await supabase.rpc('archive_client_application', {
+      p_client_id: clientId,
+    })
+    if (error) {
+      if (requestId === detailsRequest.current) setActionError(error.message)
+    } else {
+      const archivedAt = data as string
+      setApplications((current) => current.map((item) => item.client_id === clientId
+        ? { ...item, clients: { ...item.clients, archived_at: archivedAt } }
+        : item))
+      setSelected((current) => current
+        && current.client_id === clientId
+        ? { ...current, clients: { ...current.clients, archived_at: archivedAt } }
+        : current)
+      if (requestId === detailsRequest.current) setView('History')
+    }
+    setUpdating(false)
+  }
+
   async function signOut() {
     if (!supabase) return
     const { error } = await supabase.auth.signOut()
@@ -788,8 +871,8 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     else onSignOut()
   }
 
-  const pendingCount = applications.filter(({ clients }) => clients.status === 'pending').length
-  const disbursedApplications = applications.filter(({ clients, disbursed_at }) => clients.status === 'approved' && disbursed_at !== null)
+  const pendingCount = activeApplications.filter(({ clients }) => clients.status === 'pending').length
+  const disbursedApplications = activeApplications.filter(({ clients, disbursed_at }) => clients.status === 'approved' && disbursed_at !== null)
   const capitalDisbursedCents = disbursedApplications.reduce((sum, application) => sum + decimalToCents(application.principal_amount), 0n)
   const projectedInterestCents = disbursedApplications.reduce(
     (sum, application) => sum + calculateInterestCents(
@@ -816,8 +899,8 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         <Brand />
         <div className="workspace-label">WORKSPACE</div>
         <nav className="admin-nav" aria-label="Admin navigation">
-          {(['Overview', 'Applications', 'Clients'] as const).map((item) => {
-            const Icon = item === 'Overview' ? LayoutDashboard : item === 'Applications' ? FileCheck2 : Users
+          {(['Overview', 'Applications', 'Clients', 'History'] as const).map((item) => {
+            const Icon = item === 'Overview' ? LayoutDashboard : item === 'Applications' ? FileCheck2 : item === 'Clients' ? Users : Archive
             return <button key={item} className={view === item ? 'admin-nav-item active' : 'admin-nav-item'} onClick={() => setView(item)}><Icon size={17} /><span>{item}</span>{item === 'Applications' && pendingCount > 0 && <i>{pendingCount}</i>}</button>
           })}
         </nav>
@@ -842,7 +925,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
               <button className="button-primary button-compact" onClick={() => setView('Applications')}>View applications <ArrowRight size={15} /></button>
             </section>
             <section className="metric-grid">
-              <article className="metric-card"><span className="metric-icon green"><Users size={17} /></span><span className="metric-label">Total applicants</span><strong>{applications.length}</strong><small>All submitted applications</small></article>
+              <article className="metric-card"><span className="metric-icon green"><Users size={17} /></span><span className="metric-label">Total applicants</span><strong>{activeApplications.length}</strong><small>All active applications</small></article>
               <article className="metric-card"><span className="metric-icon gold"><Clock3 size={17} /></span><span className="metric-label">Awaiting review</span><strong>{pendingCount}</strong><small>Applications need attention</small></article>
               <article className="metric-card"><span className="metric-icon blue"><Banknote size={17} /></span><span className="metric-label">Capital disbursed</span><strong>{formatCents(capitalDisbursedCents)}</strong><small>Approved loans with a start date</small></article>
               <article className="metric-card"><span className="metric-icon green"><CircleDollarSign size={17} /></span><span className="metric-label">Expected total return</span><strong>{formatCents(expectedReturnCents)}</strong><small>Includes {formatCents(projectedInterestCents)} projected interest</small></article>
@@ -869,16 +952,34 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
             onRefresh={() => { void loadApplications() }}
           />
         )}
+
+        {view === 'History' && (
+          <ApplicationTable
+            applications={visibleApplications}
+            loading={loading}
+            onOpen={openDetails}
+            title="Archived applications"
+            query={search}
+            onQueryChange={setSearch}
+            onRefresh={() => { void loadApplications() }}
+          />
+        )}
       </section>
 
       {selected && <ApplicationDialog
         application={selected}
         documents={documentLinks}
         documentError={documentError}
+        notes={notes}
+        notesLoading={notesLoading}
+        noteError={noteError}
+        addingNote={addingNote}
         actionError={actionError}
         updating={updating}
         onClose={() => setSelected(null)}
         onStatusChange={(status, rate, date) => { void updateStatus(status, rate, date) }}
+        onAddNote={addClientNote}
+        onArchive={() => { void archiveClient() }}
       />}
     </main>
   )
@@ -962,24 +1063,38 @@ function ApplicationDialog({
   application,
   documents,
   documentError,
+  notes,
+  notesLoading,
+  noteError,
+  addingNote,
   actionError,
   updating,
   onClose,
   onStatusChange,
+  onAddNote,
+  onArchive,
 }: {
   application: LoanRecord
   documents: DocumentLinks | null
   documentError: string
+  notes: ClientNote[]
+  notesLoading: boolean
+  noteError: string
+  addingNote: boolean
   actionError: string
   updating: boolean
   onClose: () => void
   onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) => void
+  onAddNote: (note: string) => Promise<boolean>
+  onArchive: () => void
 }) {
   const { clients: client } = application
   const [interestRateInput, setInterestRateInput] = useState('')
   const [disbursedAtInput, setDisbursedAtInput] = useState(localDateInputValue())
   const [approvalError, setApprovalError] = useState('')
-  const isPending = client.status === 'pending'
+  const [noteDraft, setNoteDraft] = useState('')
+  const isArchived = client.archived_at !== null
+  const isPending = client.status === 'pending' && !isArchived
   const hasDisbursementDate = client.status === 'approved' && application.disbursed_at !== null
   const scheduleStart = isPending ? disbursedAtInput : application.disbursed_at ?? ''
   const effectiveRate = isPending ? interestRateInput : hasDisbursementDate ? String(application.interest_rate) : ''
@@ -1000,6 +1115,7 @@ function ApplicationDialog({
     setInterestRateInput('')
     setDisbursedAtInput(application.disbursed_at ?? localDateInputValue())
     setApprovalError('')
+    setNoteDraft('')
   }, [application.id, application.disbursed_at])
 
   function approveApplication() {
@@ -1018,13 +1134,34 @@ function ApplicationDialog({
     }
   }
 
+  async function submitNote(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const note = noteDraft.trim()
+    if (!note || note.length > 2000) return
+    if (await onAddNote(note)) setNoteDraft('')
+  }
+
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section className="application-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
         <header className="dialog-header"><div><p className="eyebrow">Application review</p><h2 id="dialog-title">{client.first_name} {client.last_name}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close details"><X size={19} /></button></header>
         <div className="dialog-content">
-          <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span>{!isPending && application.disbursed_at && <span>Disbursed {formatDateOnly(application.disbursed_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>}</div>
+          <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span>{!isPending && application.disbursed_at && <span>Disbursed {formatDateOnly(application.disbursed_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>}{isArchived && client.archived_at && <span>Archived {new Date(client.archived_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</span>}</div>
           <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{client.contact_number}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
+          <section className="detail-section">
+            <h3>Notes</h3>
+            <form className="client-note-form" onSubmit={submitNote}>
+              <label className="field">Add a dated note<textarea rows={3} maxLength={2000} value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder="For example: Paid in full" /></label>
+              <button className="button-primary button-compact" type="submit" disabled={addingNote || noteDraft.trim().length === 0}>{addingNote ? 'Saving…' : 'Add note'}</button>
+            </form>
+            <p className="calculation-note">Timestamps are recorded automatically. Notes are retained as part of the applicant history.</p>
+            {noteError && <p className="form-error" role="alert">{noteError}</p>}
+            {notesLoading ? <p className="documents-loading">Loading notes…</p> : notes.length > 0 ? (
+              <ol className="client-note-list">
+                {notes.map((note) => <li key={note.id}><time dateTime={note.created_at}>{new Date(note.created_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</time><p>{note.note}</p></li>)}
+              </ol>
+            ) : <p className="documents-loading">No notes yet.</p>}
+          </section>
           <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div></section>
           <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_signer_name && client.terms_accepted_at ? <div className="loan-summary projection-summary"><div><small>Signed by</small><strong>{client.terms_signer_name}</strong></div><div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms signature was recorded for this application.</p>}</section>
           <section className="detail-section">
@@ -1039,7 +1176,11 @@ function ApplicationDialog({
                 <div><small>{application.interest_basis === 'total' ? 'Total loan interest' : 'Legacy monthly rate'}</small><strong>{rateLabel(application.interest_rate)}</strong></div>
                 <div><small>Disbursed on</small><strong>{application.disbursed_at ? formatDateOnly(application.disbursed_at) : 'Not recorded'}</strong></div>
               </div>
-            ) : <p className="calculation-note">{client.status === 'approved' ? 'No disbursement date is recorded, so no return or payment schedule is included.' : 'This application was not approved; no repayment schedule was created.'}</p>}
+            ) : <p className="calculation-note">{isArchived
+              ? 'This applicant is archived. The application and its notes are retained in History.'
+              : client.status === 'approved'
+                ? 'No disbursement date is recorded, so no return or payment schedule is included.'
+                : 'This application was not approved; no repayment schedule was created.'}</p>}
             {interestCents !== null && totalReturnCents !== null && (
               <>
                 <div className="return-preview">
@@ -1070,6 +1211,7 @@ function ApplicationDialog({
         </div>
         <footer className="dialog-footer">
           <button className="button-secondary" onClick={onClose}>Close</button>
+          {!isArchived && <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
           {isPending && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={approveApplication}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
         </footer>
       </section>

@@ -260,11 +260,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .document-list a small { color: #a1a99f; font-size: 8px; }
 .documents-loading, .document-error { margin: 4px 0; color: #879287; font-size: 9px; }
 .document-error { color: #a4483d; }
+.client-note-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 9px; }
+.client-note-form .field { gap: 6px; font-size: 9px; }
+.client-note-form textarea { min-height: 67px; padding: 9px 10px; resize: vertical; border: 1px solid #e4e9e1; border-radius: 6px; color: #46564a; font: inherit; font-size: 10px; line-height: 1.5; }
+.client-note-form textarea:focus { outline: 2px solid #dce8da; border-color: #9eb69e; }
+.client-note-list { max-height: 190px; overflow-y: auto; margin: 12px 0 0; padding: 0 0 0 15px; }
+.client-note-list li { padding: 9px 0 9px 3px; border-bottom: 1px solid #eff1ed; color: #819082; font-size: 8px; }
+.client-note-list li time { color: #819082; }
+.client-note-list li p { margin: 5px 0 0; color: #4e5e52; font-size: 9px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog-footer { min-height: 62px; padding: 11px 21px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #edf0eb; }
 .dialog-footer > div { display: flex; gap: 8px; }
 .dialog-footer .button-primary, .dialog-footer .button-secondary, .decline-button { min-height: 36px; font-size: 9px; }
 .decline-button { border: 1px solid #f0dfdc; background: #fff; color: #9d5a4d; }
 .decline-button:hover { background: #fcf4f2; }
+.archive-button { min-height: 36px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e7ddd0; border-radius: 5px; background: #fff; color: #826a4e; font-size: 9px; }
+.archive-button:hover:not(:disabled) { background: #faf7f2; border-color: #d7c6ad; }
+.archive-button:disabled { opacity: .6; cursor: wait; }
 
 @media (min-width: 1541px) { .application-wrap { border-right: 1px solid #eff1ed; border-left: 1px solid #eff1ed; } }
 @media (max-width: 1040px) {
@@ -363,7 +374,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .dialog-backdrop { padding: 10px; }
   .application-dialog { max-height: 94vh; }
   .dialog-header, .dialog-content { padding-inline: 15px; }
-  .dialog-footer { padding-inline: 15px; }
+  .dialog-footer { padding-inline: 15px; flex-wrap: wrap; }
+  .dialog-footer > div { margin-left: auto; }
   .detail-grid { grid-template-columns: 1fr; }
   .detail-wide { grid-column: auto; }
   .loan-summary { grid-template-columns: 1fr 1fr; }
