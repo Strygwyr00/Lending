@@ -27,9 +27,12 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase } from './lib/supabase'
 
 type ClientStatus = 'pending' | 'approved' | 'rejected'
-type PaymentFrequency = 'weekly' | 'monthly_day' | 'twice_monthly'
+type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
+type PaymentFrequency = 'weekly' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients'
+
+const applicationTermsVersion = 'application-v1'
 
 type ClientRecord = {
   id: string
@@ -41,6 +44,9 @@ type ClientRecord = {
   address: string
   valid_id_url: string | null
   selfie_with_id_url: string | null
+  terms_signer_name: string | null
+  terms_version: string | null
+  terms_accepted_at: string | null
   status: ClientStatus
   created_at: string
 }
@@ -51,6 +57,7 @@ type LoanRecord = {
   principal_amount: number | string
   interest_rate: number | string
   term_months: number
+  term_code: RepaymentTerm | null
   payment_frequency: PaymentFrequency
   payment_day: number | null
   disbursed_at: string | null
@@ -67,10 +74,10 @@ type FormValues = {
   email: string
   address: string
   amount: string
-  term: string
-  paymentFrequency: string
-  paymentDay: string
+  term: RepaymentTerm | ''
+  paymentFrequency: PaymentFrequency
   purpose: string
+  termsSignerName: string
 }
 
 type ScheduledPayment = {
@@ -91,9 +98,9 @@ const initialForm: FormValues = {
   address: '',
   amount: '',
   term: '',
-  paymentFrequency: 'monthly_day',
-  paymentDay: '15',
+  paymentFrequency: 'monthly',
   purpose: '',
+  termsSignerName: '',
 }
 
 const allowedIdTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
@@ -138,9 +145,16 @@ function rateLabel(value: number | string) {
   return `${rateCents / 100n}.${String(rateCents % 100n).padStart(2, '0')}%`
 }
 
-function calculateInterestCents(principal: number | string, monthlyRate: number | string, termMonths: number) {
-  const numerator = decimalToCents(principal) * decimalToCents(monthlyRate) * BigInt(termMonths)
-  return (numerator + 5000n) / 10000n
+function calculateInterestCents(
+  principal: number | string,
+  monthlyRate: number | string,
+  termMonths: number,
+  termCode?: RepaymentTerm | null,
+) {
+  const termDays = termCode === '1_week' ? 7 : termCode === '2_weeks' ? 14 : null
+  const numerator = decimalToCents(principal) * decimalToCents(monthlyRate) * BigInt(termDays ?? termMonths)
+  const denominator = termDays === null ? 10000n : 300000n
+  return (numerator + denominator / 2n) / denominator
 }
 
 function parseDateOnly(value: string) {
@@ -177,21 +191,52 @@ function addMonthsClamped(date: Date, months: number) {
   return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay)))
 }
 
+function termMonthsValue(termCode: RepaymentTerm) {
+  return termCode === '2_months' ? 2 : 1
+}
+
+function isRepaymentTerm(value: string): value is RepaymentTerm {
+  return value === '1_week' || value === '2_weeks' || value === '1_month' || value === '2_months'
+}
+
+function termLabel(termCode: RepaymentTerm | null, termMonths: number) {
+  if (termCode === '1_week') return '1 week'
+  if (termCode === '2_weeks') return '2 weeks'
+  if (termCode === '1_month') return '1 month'
+  if (termCode === '2_months') return '2 months'
+  return `${termMonths} ${termMonths === 1 ? 'month' : 'months'}`
+}
+
 function createPaymentSchedule(
   disbursedAt: string,
   frequency: PaymentFrequency,
   paymentDay: number | null,
   termMonths: number,
+  termCode: RepaymentTerm | null,
   totalCents: bigint,
 ): ScheduledPayment[] {
   const start = parseDateOnly(disbursedAt)
   if (!start) return []
-  const maturity = addMonthsClamped(start, termMonths)
+  const termDays = termCode === '1_week' ? 7 : termCode === '2_weeks' ? 14 : null
+  const maturity = termDays === null
+    ? addMonthsClamped(start, termMonths)
+    : new Date(start.getTime() + termDays * 86400000)
   const dates: Date[] = []
 
   if (frequency === 'weekly') {
     for (let date = new Date(start.getTime() + 7 * 86400000); date <= maturity; date = new Date(date.getTime() + 7 * 86400000)) {
       dates.push(date)
+    }
+  } else if (frequency === 'fifteenth') {
+    for (let offset = 0; offset <= termMonths; offset += 1) {
+      const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth() + offset
+      const date = new Date(Date.UTC(Math.floor(monthIndex / 12), monthIndex % 12, 15))
+      if (date > start && date <= maturity) dates.push(date)
+    }
+  } else if (frequency === 'monthly') {
+    for (let offset = 1; offset <= termMonths; offset += 1) {
+      const date = addMonthsClamped(start, offset)
+      if (date <= maturity) dates.push(date)
     }
   } else if (frequency === 'monthly_day' && paymentDay !== null && paymentDay >= 1 && paymentDay <= 28) {
     for (let offset = 0; offset <= termMonths; offset += 1) {
@@ -227,6 +272,8 @@ function createPaymentSchedule(
 
 function paymentFrequencyLabel(frequency: PaymentFrequency, paymentDay: number | null) {
   if (frequency === 'weekly') return 'Weekly'
+  if (frequency === 'fifteenth') return 'Every 15th'
+  if (frequency === 'monthly') return 'Monthly from disbursement date'
   if (frequency === 'twice_monthly') return 'Twice monthly (15th & month-end)'
   if (paymentDay === null) return 'Monthly'
   const lastTwoDigits = paymentDay % 100
@@ -279,12 +326,26 @@ function ClientGateway() {
   const [validId, setValidId] = useState<File | null>(null)
   const [selfie, setSelfie] = useState<File | null>(null)
   const [consent, setConsent] = useState(false)
+  const [termsAccepted, setTermsAccepted] = useState(false)
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
 
   const update = (key: keyof FormValues, value: string) => {
     setForm((current) => ({ ...current, [key]: value }))
+  }
+
+  function selectTerm(term: RepaymentTerm) {
+    const isWeekly = term === '1_week' || term === '2_weeks'
+    setForm((current) => ({
+      ...current,
+      term,
+      paymentFrequency: isWeekly
+        ? 'weekly'
+        : current.paymentFrequency === 'weekly'
+          ? 'monthly'
+          : current.paymentFrequency,
+    }))
   }
 
   function chooseFile(file: File | undefined, kind: 'id' | 'selfie') {
@@ -317,8 +378,8 @@ function ClientGateway() {
       setError('Applications are temporarily unavailable. Please try again later.')
       return
     }
-    if (!validId || !selfie || !consent) {
-      setError('Upload your valid ID and selfie, then confirm the consent statement.')
+    if (!validId || !selfie || !consent || !termsAccepted || !form.termsSignerName.trim() || !form.term) {
+      setError('Complete identity consent, select the terms, and sign with your full name before submitting.')
       return
     }
 
@@ -351,10 +412,13 @@ function ClientGateway() {
         p_valid_id_path: idPath,
         p_selfie_path: selfiePath,
         p_principal_amount: moneyToDecimal(form.amount),
-        p_term_months: Number(form.term),
+        p_term_months: termMonthsValue(form.term),
+        p_term_code: form.term,
         p_payment_frequency: form.paymentFrequency,
-        p_payment_day: form.paymentFrequency === 'monthly_day' ? Number(form.paymentDay) : null,
+        p_payment_day: null,
         p_purpose: form.purpose.trim(),
+        p_terms_signer_name: form.termsSignerName.trim(),
+        p_terms_version: applicationTermsVersion,
       })
       if (application.error) throw application.error
       setSubmitted(true)
@@ -371,6 +435,10 @@ function ClientGateway() {
       setError('Upload both documents and confirm the consent statement before continuing.')
       return
     }
+    if (step === 3 && (!termsAccepted || !form.termsSignerName.trim())) {
+      setError('Accept the application terms and sign with your full name before submitting.')
+      return
+    }
     if (step < 3) {
       setError('')
       setStep((current) => current + 1)
@@ -385,6 +453,7 @@ function ClientGateway() {
     setValidId(null)
     setSelfie(null)
     setConsent(false)
+    setTermsAccepted(false)
     setSubmitted(false)
     setError('')
   }
@@ -469,11 +538,24 @@ function ClientGateway() {
             {step === 3 && (
               <div className="form-grid">
                 <label className="field">Amount requested<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
-                <label className="field">Repayment period<select required value={form.term} onChange={(event) => update('term', event.target.value)}><option value="" disabled>Select a term</option><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
-                <label className="field">Payment frequency<select required value={form.paymentFrequency} onChange={(event) => update('paymentFrequency', event.target.value)}><option value="weekly">Every week</option><option value="monthly_day">Monthly on a chosen day</option><option value="twice_monthly">Twice a month (15th &amp; month-end)</option></select></label>
-                {form.paymentFrequency === 'monthly_day' && <label className="field">Monthly payment day<input required type="number" min="1" max="28" step="1" value={form.paymentDay} onChange={(event) => update('paymentDay', event.target.value)} /></label>}
+                <label className="field">Repayment period<select required value={form.term} onChange={(event) => { if (isRepaymentTerm(event.target.value)) selectTerm(event.target.value) }}><option value="" disabled>Select a term</option><option value="1_week">1 week</option><option value="2_weeks">2 weeks</option><option value="1_month">1 month</option><option value="2_months">2 months</option></select></label>
+                {(form.term === '1_week' || form.term === '2_weeks')
+                  ? <div className="review-note"><ShieldCheck size={18} /><span>Weekly repayment periods use weekly payments.</span></div>
+                  : form.term && <label className="field">Payment frequency<select required value={form.paymentFrequency} onChange={(event) => update('paymentFrequency', event.target.value)}><option value="fifteenth">Every 15th of the month</option><option value="monthly">Monthly from the disbursement date</option></select></label>}
                 <label className="field field-wide">Purpose of loan<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="A brief note about what the loan will help you with" maxLength={500} /></label>
                 <div className="review-note"><ShieldCheck size={18} /><span>Your selected schedule is a preference. Staff confirm the interest rate and actual first payment date when the loan is approved and disbursed.</span></div>
+                <section className="application-terms field-wide" aria-labelledby="application-terms-title">
+                  <h3 id="application-terms-title">Application terms and conditions</h3>
+                  <ul>
+                    <li>I confirm the information and documents I provided are accurate and belong to me.</li>
+                    <li>I authorize Haven Lending to use this information to review my application and contact me about it.</li>
+                    <li>Submitting an application does not guarantee approval. No interest rate, fees, or final loan agreement are set by this application.</li>
+                    <li>If approved, the rate, any fees, and final repayment schedule will be communicated separately. This application does not itself finalize a loan.</li>
+                  </ul>
+                  <label className="consent terms-acceptance"><input required type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I have read and agree to these application terms.</span></label>
+                  <label className="field signature-field">Type your full legal name to sign<input required autoComplete="name" value={form.termsSignerName} onChange={(event) => update('termsSignerName', event.target.value)} placeholder="Full legal name" maxLength={160} /></label>
+                  <p className="terms-disclosure">This acknowledgement is for application review only; it is not the final loan agreement.</p>
+                </section>
               </div>
             )}
 
@@ -596,7 +678,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await supabase
         .from('loans')
-        .select('id, client_id, principal_amount, interest_rate, term_months, payment_frequency, payment_day, disbursed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, status, created_at)')
+        .select('id, client_id, principal_amount, interest_rate, term_months, term_code, payment_frequency, payment_day, disbursed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, terms_signer_name, terms_version, terms_accepted_at, status, created_at)')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + pageSize - 1)
@@ -746,7 +828,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const disbursedApplications = applications.filter(({ clients, disbursed_at }) => clients.status === 'approved' && disbursed_at !== null)
   const capitalDisbursedCents = disbursedApplications.reduce((sum, application) => sum + decimalToCents(application.principal_amount), 0n)
   const projectedInterestCents = disbursedApplications.reduce(
-    (sum, application) => sum + calculateInterestCents(application.principal_amount, application.interest_rate, application.term_months),
+    (sum, application) => sum + calculateInterestCents(application.principal_amount, application.interest_rate, application.term_months, application.term_code),
     0n,
   )
   const expectedReturnCents = capitalDisbursedCents + projectedInterestCents
@@ -903,7 +985,7 @@ function ApplicationTable({
                   }}
                 >
                   <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email}</small></span></span></td>
-                  <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{application.term_months} {application.term_months === 1 ? 'month' : 'months'}</small></span></td>
+                  <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{termLabel(application.term_code, application.term_months)}</small></span></td>
                   <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</td>
                   <td>{new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
                   <td><span className={`status-pill ${client.status}`}>{client.status}</span></td>
@@ -948,13 +1030,13 @@ function ApplicationDialog({
   const rateIsValid = /^\d{1,3}(?:\.\d{1,2})?$/.test(effectiveRate)
     && decimalToCents(effectiveRate) <= 99999n
   const interestCents = rateIsValid
-    ? calculateInterestCents(application.principal_amount, effectiveRate, application.term_months)
+    ? calculateInterestCents(application.principal_amount, effectiveRate, application.term_months, application.term_code)
     : null
   const totalReturnCents = interestCents === null
     ? null
     : decimalToCents(application.principal_amount) + interestCents
   const schedule = totalReturnCents !== null && parseDateOnly(scheduleStart)
-    ? createPaymentSchedule(scheduleStart, application.payment_frequency, application.payment_day, application.term_months, totalReturnCents)
+    ? createPaymentSchedule(scheduleStart, application.payment_frequency, application.payment_day, application.term_months, application.term_code, totalReturnCents)
     : []
 
   useEffect(() => {
@@ -986,7 +1068,8 @@ function ApplicationDialog({
         <div className="dialog-content">
           <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span>{!isPending && application.disbursed_at && <span>Disbursed {formatDateOnly(application.disbursed_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>}</div>
           <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{client.contact_number}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
-          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{application.term_months} {application.term_months === 1 ? 'month' : 'months'}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div></section>
+          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div></section>
+          <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_signer_name && client.terms_accepted_at ? <div className="loan-summary projection-summary"><div><small>Signed by</small><strong>{client.terms_signer_name}</strong></div><div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms signature was recorded for this application.</p>}</section>
           <section className="detail-section">
             <h3>{isPending ? 'Approval terms and projected return' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
             {isPending ? (
@@ -1006,7 +1089,7 @@ function ApplicationDialog({
                   <div><small>Projected interest</small><strong>{formatCents(interestCents)}</strong></div>
                   <div><small>Expected total repayment</small><strong>{formatCents(totalReturnCents)}</strong></div>
                 </div>
-                <p className="calculation-note">Flat, non-compounding interest on original principal. Schedule starts after disbursement; projections exclude fees and collections.</p>
+                <p className="calculation-note">Flat, non-compounding interest on original principal. Week terms prorate the monthly rate by 7 or 14 days over a 30-day month. Schedule starts after disbursement; projections exclude fees and collections.</p>
               </>
             )}
             {approvalError && <p className="form-error" role="alert">{approvalError}</p>}

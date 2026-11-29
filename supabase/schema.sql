@@ -16,6 +16,9 @@ create table if not exists public.clients (
   address text not null,
   valid_id_url text not null,
   selfie_with_id_url text not null,
+  terms_signer_name text,
+  terms_version text,
+  terms_accepted_at timestamptz,
   status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
   created_at timestamptz not null default now()
 );
@@ -32,6 +35,9 @@ on conflict (id) do nothing;
 
 alter table public.clients add column if not exists first_name text not null default '';
 alter table public.clients add column if not exists last_name text not null default '';
+alter table public.clients add column if not exists terms_signer_name text;
+alter table public.clients add column if not exists terms_version text;
+alter table public.clients add column if not exists terms_accepted_at timestamptz;
 
 update public.clients
 set first_name = split_part(btrim(full_name), ' ', 1),
@@ -50,6 +56,7 @@ create table if not exists public.loans (
   principal_amount numeric(12,2) not null check (principal_amount > 0),
   interest_rate numeric(5,2) not null default 10 check (interest_rate >= 0),
   term_months integer not null check (term_months > 0),
+  term_code text,
   payment_frequency text not null default 'monthly_day',
   payment_day smallint default 15,
   disbursed_at date,
@@ -63,33 +70,49 @@ create table if not exists public.loans (
 alter table public.loans add column if not exists payment_frequency text not null default 'monthly_day';
 alter table public.loans add column if not exists payment_day smallint default 15;
 alter table public.loans add column if not exists disbursed_at date;
+alter table public.loans add column if not exists term_code text;
 
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint
-    where conrelid = 'public.loans'::regclass
-      and conname = 'loans_payment_frequency_check'
-  ) then
-    alter table public.loans
-      add constraint loans_payment_frequency_check
-      check (payment_frequency in ('weekly', 'monthly_day', 'twice_monthly'));
-  end if;
+alter table public.loans
+  drop constraint if exists loans_term_code_check,
+  drop constraint if exists loans_payment_frequency_check,
+  drop constraint if exists loans_payment_day_check;
 
-  if not exists (
-    select 1 from pg_constraint
-    where conrelid = 'public.loans'::regclass
-      and conname = 'loans_payment_day_check'
-  ) then
-    alter table public.loans
-      add constraint loans_payment_day_check
-      check (
-        (payment_frequency = 'monthly_day' and payment_day between 1 and 28)
-        or (payment_frequency in ('weekly', 'twice_monthly') and payment_day is null)
-      );
-  end if;
-end;
-$$;
+alter table public.loans
+  add constraint loans_term_code_check
+    check (
+      term_code is null
+      or (
+        term_code in ('1_week', '2_weeks', '1_month', '2_months')
+        and term_months = case when term_code = '2_months' then 2 else 1 end
+        and (
+          (term_code in ('1_week', '2_weeks') and payment_frequency = 'weekly')
+          or (term_code in ('1_month', '2_months') and payment_frequency in ('fifteenth', 'monthly'))
+        )
+      )
+    ),
+  add constraint loans_payment_frequency_check
+    check (payment_frequency in ('weekly', 'fifteenth', 'monthly', 'monthly_day', 'twice_monthly')),
+  add constraint loans_payment_day_check
+    check (
+      (payment_frequency = 'monthly_day' and payment_day is not null and payment_day between 1 and 28)
+      or (payment_frequency <> 'monthly_day' and payment_day is null)
+    );
+
+alter table public.clients
+  drop constraint if exists clients_terms_acknowledgement_check;
+
+alter table public.clients
+  add constraint clients_terms_acknowledgement_check
+    check (
+      (terms_signer_name is null and terms_version is null and terms_accepted_at is null)
+      or (
+        terms_signer_name is not null
+        and length(btrim(terms_signer_name)) between 1 and 160
+        and terms_version is not null
+        and terms_version = 'application-v1'
+        and terms_accepted_at is not null
+      )
+    );
 
 create table if not exists public.payments (
   id uuid primary key default gen_random_uuid(),
@@ -174,6 +197,7 @@ grant select, update on public.clients, public.loans to authenticated;
 grant select, insert, update, delete on public.payments to authenticated;
 grant select, update on public.lending_settings to authenticated;
 
+drop function if exists public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text, integer, text);
 drop function if exists public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text);
 
 create or replace function public.submit_loan_application(
@@ -187,9 +211,12 @@ create or replace function public.submit_loan_application(
   p_selfie_path text,
   p_principal_amount numeric,
   p_term_months integer,
+  p_term_code text,
   p_payment_frequency text,
   p_payment_day integer,
-  p_purpose text
+  p_purpose text,
+  p_terms_signer_name text,
+  p_terms_version text
 )
 returns uuid
 language plpgsql
@@ -227,20 +254,29 @@ begin
   if p_principal_amount is null or p_principal_amount < 1000 or p_principal_amount > 9999999999.99 then
     raise exception 'Enter a valid requested amount.';
   end if;
-  if p_term_months is null or p_term_months not in (1, 3, 6, 12) then
+  if p_term_code is null or p_term_code not in ('1_week', '2_weeks', '1_month', '2_months') then
     raise exception 'Choose a valid repayment period.';
   end if;
-  if p_payment_frequency is null or p_payment_frequency not in ('weekly', 'monthly_day', 'twice_monthly') then
-    raise exception 'Choose a valid payment frequency.';
+  if p_term_months is null or p_term_months <> case when p_term_code = '2_months' then 2 else 1 end then
+    raise exception 'The repayment period is invalid.';
   end if;
-  if p_payment_frequency = 'monthly_day' and (p_payment_day is null or p_payment_day not between 1 and 28) then
-    raise exception 'Choose a valid day of the month for payments.';
+  if p_payment_frequency is null or p_payment_day is not null then
+    raise exception 'Choose a valid payment schedule.';
   end if;
-  if p_payment_frequency in ('weekly', 'twice_monthly') and p_payment_day is not null then
-    raise exception 'A monthly payment day is only valid for monthly schedules.';
+  if p_term_code in ('1_week', '2_weeks') and p_payment_frequency <> 'weekly' then
+    raise exception 'Weekly repayment periods require weekly payments.';
+  end if;
+  if p_term_code in ('1_month', '2_months') and p_payment_frequency not in ('fifteenth', 'monthly') then
+    raise exception 'Monthly repayment periods require a 15th or monthly schedule.';
   end if;
   if p_purpose is null or length(btrim(p_purpose)) = 0 or length(p_purpose) > 500 then
     raise exception 'Enter a brief loan purpose.';
+  end if;
+  if p_terms_signer_name is null or length(btrim(p_terms_signer_name)) = 0 or length(btrim(p_terms_signer_name)) > 160 then
+    raise exception 'Sign the application terms with your full name.';
+  end if;
+  if p_terms_version is distinct from 'application-v1' then
+    raise exception 'Review and accept the current application terms.';
   end if;
 
   select default_monthly_interest_rate
@@ -253,58 +289,32 @@ begin
 
   insert into public.clients (
     id, first_name, last_name, full_name, contact_number, email, address,
-    valid_id_url, selfie_with_id_url, status
+    valid_id_url, selfie_with_id_url, terms_signer_name, terms_version,
+    terms_accepted_at, status
   )
   values (
     p_client_id, btrim(p_first_name), btrim(p_last_name),
     btrim(p_first_name) || ' ' || btrim(p_last_name), btrim(p_contact_number),
-    lower(btrim(p_email)), btrim(p_address), p_valid_id_path, p_selfie_path, 'pending'
+    lower(btrim(p_email)), btrim(p_address), p_valid_id_path, p_selfie_path,
+    btrim(p_terms_signer_name), p_terms_version, now(), 'pending'
   );
 
   v_loan_id := 'LN-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
   insert into public.loans (
-    id, client_id, principal_amount, interest_rate, term_months,
+    id, client_id, principal_amount, interest_rate, term_months, term_code,
     payment_frequency, payment_day, purpose, status
   )
   values (
-    v_loan_id, p_client_id, p_principal_amount, v_default_interest_rate, p_term_months,
-    p_payment_frequency, p_payment_day, btrim(p_purpose), 'pending'
+    v_loan_id, p_client_id, p_principal_amount, v_default_interest_rate,
+    p_term_months, p_term_code, p_payment_frequency, null, btrim(p_purpose), 'pending'
   );
 
   return p_client_id;
 end;
 $$;
 
-revoke all on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text, integer, text) from public;
-grant execute on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text, integer, text) to anon, authenticated;
-
-create or replace function public.submit_loan_application(
-  p_client_id uuid,
-  p_first_name text,
-  p_last_name text,
-  p_contact_number text,
-  p_email text,
-  p_address text,
-  p_valid_id_path text,
-  p_selfie_path text,
-  p_principal_amount numeric,
-  p_term_months integer,
-  p_purpose text
-)
-returns uuid
-language sql
-security definer
-set search_path = public, pg_temp
-as $$
-  select public.submit_loan_application(
-    p_client_id, p_first_name, p_last_name, p_contact_number, p_email, p_address,
-    p_valid_id_path, p_selfie_path, p_principal_amount, p_term_months,
-    'monthly_day', 15, p_purpose
-  );
-$$;
-
-revoke all on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text) from public;
-grant execute on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text) to anon, authenticated;
+revoke all on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text, text, integer, text, text, text) from public;
+grant execute on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text, text, integer, text, text, text) to anon, authenticated;
 
 create or replace function public.review_loan_application(
   p_loan_id text,

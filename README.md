@@ -27,9 +27,11 @@ Restart Vite after changing `.env.local`. Never put a Supabase service-role key 
 
 ## Supabase setup
 
-For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql` first; it adds the repayment fields, admin-managed default interest rate, and review function without deleting submitted applications. Apply the migration before deploying frontend changes that use the repayment schedule.
+For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql` and then `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql` before deploying the matching frontend. The latest migration adds signed application-term records and the new term/schedule options without deleting submitted applications.
 
-Applicants choose a term in months and a preferred cadence: weekly, monthly on a selected day (1–28), or twice monthly (the 15th and month-end). Staff enter the actual disbursement date and confirm a flat monthly rate when approving. Interest is calculated without compounding on the original principal: `principal × monthly rate × term in months`. Installments start after disbursement and divide the expected total as evenly as possible to the cent.
+Applicants choose a 1-week, 2-week, 1-month, or 2-month term. Weekly terms use weekly payments; monthly terms let the applicant choose payments every 15th or monthly from the disbursement date. Applicants must accept the application terms and sign by typing their full name. This acknowledgement records consent for application review and does not state an interest rate or replace the final loan agreement. The signer, terms version, and server-side acceptance time are saved with the client record.
+
+Staff enter the actual disbursement date and confirm the monthly interest rate when approving. The default rate is 10% per month and can be changed in the admin dashboard; it is not shown in the public application terms. Interest is flat and non-compounding on the original principal. Week terms prorate the monthly rate using a 30-day month (`principal × monthly rate × 7 or 14 ÷ 30`); month terms use the corresponding whole-month rate. Installments start after disbursement and divide the expected total as evenly as possible to the cent.
 
 The admin overview separates disbursed principal from expected repayment and projected interest. These are portfolio projections, not collections or balances: the dashboard does not currently record payments or fees.
 
