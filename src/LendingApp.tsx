@@ -97,6 +97,26 @@ type ScheduledPayment = {
   amountCents: bigint
 }
 
+type PaymentRecord = {
+  id: string
+  loan_id: string
+  amount: number | string
+  payment_date: string
+  scheduled_due_date: string | null
+  reference: string | null
+  proof_path: string | null
+  recorded_by: string | null
+  created_at: string
+}
+
+type NewScheduledPayment = {
+  dueDate: string
+  amount: string
+  paymentDate: string
+  reference: string
+  proof: File
+}
+
 type DocumentLinks = {
   validId?: string
   selfie?: string
@@ -116,6 +136,7 @@ const initialForm: FormValues = {
 }
 
 const allowedSelfieTypes = ['image/jpeg', 'image/png', 'image/webp']
+const allowedPaymentProofTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
 const maxFileSize = 10 * 1024 * 1024
 
 function formatPhilippineContactNumber(value: string) {
@@ -164,6 +185,10 @@ function formatCents(cents: bigint) {
   const whole = (absolute / 100n).toLocaleString('en-PH')
   const fraction = String(absolute % 100n).padStart(2, '0')
   return `${cents < 0n ? '-' : ''}₱${whole}.${fraction}`
+}
+
+function centsToInput(cents: bigint) {
+  return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`
 }
 
 function pesos(value: number | string) {
@@ -341,9 +366,9 @@ function initials(firstName: string, lastName: string) {
 
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <Link className="brand" to="/" aria-label="Haven Lending home">
+    <Link className="brand" to="/" aria-label="E-Loan home">
       <span className="brand-mark"><CircleDollarSign size={19} strokeWidth={1.8} /></span>
-      {!compact && <span>Haven<span className="brand-light"> lending</span></span>}
+      {!compact && <span>E-Loan<span className="brand-light"> Emergency Loan</span></span>}
     </Link>
   )
 }
@@ -520,7 +545,7 @@ function ClientGateway() {
           <div className="confirmation-note"><Clock3 size={17} /><span>Most applications receive an update within one business day.</span></div>
           <button className="text-button" onClick={startAgain}>Start a new application <ChevronRight size={15} /></button>
         </section>
-        <footer className="client-footer"><span>Haven Lending</span><span>Your information is handled securely and privately.</span></footer>
+        <footer className="client-footer"><span>E-Loan</span><span>Your information is handled securely and privately.</span></footer>
       </main>
     )
   }
@@ -591,7 +616,7 @@ function ClientGateway() {
                   <h3 id="application-terms-title">Application terms and conditions</h3>
                   <ul>
                     <li>I confirm the information and documents I provided are accurate and belong to me.</li>
-                    <li>I authorize Haven Lending to use this information to review my application and contact me about it.</li>
+                    <li>I authorize E-Loan to use this information to review my application and contact me about it.</li>
                     <li>Submitting an application does not guarantee approval. No interest rate, fees, or final loan agreement are set by this application.</li>
                     <li>If approved, the rate, any fees, and final repayment schedule will be communicated separately. This application does not itself finalize a loan.</li>
                   </ul>
@@ -610,7 +635,7 @@ function ClientGateway() {
           </form>
         </section>
       </section>
-      <footer className="client-footer"><span>© {new Date().getFullYear()} Haven Lending</span><Link to="/admin">Staff sign in <ChevronRight size={14} /></Link></footer>
+      <footer className="client-footer"><span>© {new Date().getFullYear()} E-Loan</span><Link to="/admin">Staff sign in <ChevronRight size={14} /></Link></footer>
     </main>
   )
 }
@@ -641,7 +666,7 @@ function AdminSignIn({ onSignedIn, initialError = '' }: { onSignedIn: (session: 
       <header className="client-header"><Brand /><Link to="/">Back to application <ChevronRight size={14} /></Link></header>
       <section className="auth-card">
         <span className="auth-icon"><LockKeyhole size={20} /></span>
-        <p className="eyebrow">Haven team</p>
+        <p className="eyebrow">E-Loan team</p>
         <h1>Welcome back.</h1>
         <p className="auth-description">Sign in with your staff account to review applications and client documents.</p>
         <form onSubmit={signIn}>
@@ -668,6 +693,11 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [notes, setNotes] = useState<ClientNote[]>([])
   const [notesLoading, setNotesLoading] = useState(false)
   const [noteError, setNoteError] = useState('')
+  const [payments, setPayments] = useState<PaymentRecord[]>([])
+  const [paymentProofLinks, setPaymentProofLinks] = useState<Record<string, string>>({})
+  const [paymentsLoading, setPaymentsLoading] = useState(false)
+  const [paymentError, setPaymentError] = useState('')
+  const [paymentLoadError, setPaymentLoadError] = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [updating, setUpdating] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -754,12 +784,18 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setNotes([])
     setNotesLoading(true)
     setNoteError('')
+    setPayments([])
+    setPaymentProofLinks({})
+    setPaymentsLoading(true)
+    setPaymentError('')
+    setPaymentLoadError('')
     setActionError('')
     if (!supabase) {
       setNotesLoading(false)
+      setPaymentsLoading(false)
       return
     }
-    const [idResult, selfieResult, notesResult] = await Promise.all([
+    const [idResult, selfieResult, notesResult, paymentsResult] = await Promise.all([
       application.clients.valid_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.valid_id_url, 60)
         : Promise.resolve(null),
@@ -771,6 +807,11 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         .select('id, client_id, note, created_at')
         .eq('client_id', application.client_id)
         .order('created_at', { ascending: false }),
+      supabase
+        .from('payments')
+        .select('id, loan_id, amount, payment_date, scheduled_due_date, reference, proof_path, recorded_by, created_at')
+        .eq('loan_id', application.id)
+        .order('payment_date', { ascending: false }),
     ])
     if (requestId !== detailsRequest.current) return
     const failedResult = idResult?.error ?? selfieResult?.error
@@ -784,6 +825,32 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     if (notesResult.error) setNoteError(notesResult.error.message)
     else setNotes((notesResult.data ?? []) as ClientNote[])
     setNotesLoading(false)
+    if (paymentsResult.error) {
+      setPaymentError(paymentsResult.error.message)
+      setPaymentLoadError(paymentsResult.error.message)
+    } else {
+      setPaymentLoadError('')
+      const loadedPayments = (paymentsResult.data ?? []) as PaymentRecord[]
+      setPayments(loadedPayments)
+      const proofResults = await Promise.all(loadedPayments
+        .filter((payment): payment is PaymentRecord & { proof_path: string } => payment.proof_path !== null)
+        .map(async (payment) => {
+          const result = await supabase.storage.from('loan-payment-proofs').createSignedUrl(payment.proof_path, 600)
+          return { id: payment.id, url: result.data?.signedUrl, error: result.error }
+        }))
+      if (requestId !== detailsRequest.current) return
+      const proofLinks: Record<string, string> = {}
+      const failedProof = proofResults.find((result) => Boolean(result.error))
+      if (failedProof?.error) {
+        setPaymentError(failedProof.error.message)
+      } else {
+        proofResults.forEach(({ id, url }) => {
+          if (url) proofLinks[id] = url
+        })
+        setPaymentProofLinks(proofLinks)
+      }
+    }
+    setPaymentsLoading(false)
   }
 
   async function updateStatus(status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) {
@@ -854,6 +921,80 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     }
     setAddingNote(false)
     return !error && requestId === detailsRequest.current
+  }
+
+  async function addScheduledPayment(input: NewScheduledPayment): Promise<boolean> {
+    if (!supabase || !selected) return false
+    let paymentAmount: string
+    try {
+      paymentAmount = moneyToDecimal(input.amount)
+    } catch (cause) {
+      setPaymentError(getErrorMessage(cause, 'Enter a valid payment amount.'))
+      return false
+    }
+    if (decimalToCents(paymentAmount) <= 0n || !parseDateOnly(input.paymentDate)) {
+      setPaymentError('Enter a valid payment amount and payment date.')
+      return false
+    }
+    if (!allowedPaymentProofTypes.includes(input.proof.type) || input.proof.size > maxFileSize) {
+      setPaymentError('Choose a JPG, PNG, WEBP, or PDF proof smaller than 10 MB.')
+      return false
+    }
+
+    const paymentId = crypto.randomUUID()
+    const extensionForType: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'application/pdf': 'pdf',
+    }
+    const proofPath = `${selected.id}/${paymentId}.${extensionForType[input.proof.type]}`
+    let uploaded = false
+    let inserted = false
+    let newPayment: PaymentRecord
+    setPaymentError('')
+
+    try {
+      const upload = await supabase.storage.from('loan-payment-proofs').upload(proofPath, input.proof, { upsert: false })
+      if (upload.error) throw upload.error
+      uploaded = true
+
+      const result = await supabase.from('payments')
+        .insert({
+          loan_id: selected.id,
+          amount: paymentAmount,
+          payment_date: `${input.paymentDate}T12:00:00.000Z`,
+          scheduled_due_date: input.dueDate,
+          reference: input.reference.trim() || null,
+          proof_path: proofPath,
+          recorded_by: session.user.id,
+        })
+        .select('id, loan_id, amount, payment_date, scheduled_due_date, reference, proof_path, recorded_by, created_at')
+        .single()
+      if (result.error) throw result.error
+      newPayment = result.data as PaymentRecord
+      inserted = true
+    } catch (cause) {
+      let message = getErrorMessage(cause, 'Unable to record the payment.')
+      if (uploaded && !inserted) {
+        const cleanup = await supabase.storage.from('loan-payment-proofs').remove([proofPath])
+        if (cleanup.error) message += ` The uploaded proof could not be removed: ${cleanup.error.message}`
+      }
+      setPaymentError(message)
+      return false
+    }
+
+    setPayments((current) => [newPayment, ...current])
+    try {
+      const signedProof = await supabase.storage.from('loan-payment-proofs').createSignedUrl(proofPath, 600)
+      if (signedProof.error) setPaymentError(`Payment recorded, but its proof link could not be created: ${signedProof.error.message}`)
+      else if (signedProof.data?.signedUrl) {
+        setPaymentProofLinks((current) => ({ ...current, [newPayment.id]: signedProof.data.signedUrl }))
+      }
+    } catch (cause) {
+      setPaymentError(`Payment recorded, but its proof link could not be created: ${getErrorMessage(cause, 'Unknown storage error.')}`)
+    }
+    return true
   }
 
   async function archiveClient() {
@@ -948,7 +1089,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
           })}
         </nav>
         <div className="sidebar-bottom">
-          <div className="staff-card"><span className="staff-avatar">{initials(session.user.email?.split('@')[0] ?? 'H', 'L')}</span><span><b>Haven staff</b><small>{session.user.email}</small></span></div>
+          <div className="staff-card"><span className="staff-avatar">{initials(session.user.email?.split('@')[0] ?? 'E', 'L')}</span><span><b>E-Loan staff</b><small>{session.user.email}</small></span></div>
           <button className="sign-out-button" onClick={() => { void signOut() }}><LogOut size={16} />Sign out</button>
         </div>
       </aside>
@@ -973,7 +1114,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
               <article className="metric-card"><span className="metric-icon blue"><Banknote size={17} /></span><span className="metric-label">Capital disbursed</span><strong>{formatCents(capitalDisbursedCents)}</strong><small>Approved loans with a start date</small></article>
               <article className="metric-card"><span className="metric-icon green"><CircleDollarSign size={17} /></span><span className="metric-label">Expected total return</span><strong>{formatCents(expectedReturnCents)}</strong><small>Includes {formatCents(projectedInterestCents)} projected interest</small></article>
             </section>
-            <p className="portfolio-note">Projected totals exclude recorded payments and fees; collections are not yet tracked in this dashboard.</p>
+            <p className="portfolio-note">Portfolio projections do not deduct recorded payments or include fees. Payment receipts are available within each approved loan.</p>
             <ApplicationTable
               applications={visibleApplications.slice(0, 5)}
               loading={loading}
@@ -1013,6 +1154,11 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         application={selected}
         documents={documentLinks}
         documentError={documentError}
+        payments={payments}
+        paymentProofLinks={paymentProofLinks}
+        paymentsLoading={paymentsLoading}
+        paymentError={paymentError}
+        paymentLoadError={paymentLoadError}
         notes={notes}
         notesLoading={notesLoading}
         noteError={noteError}
@@ -1022,6 +1168,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         onClose={() => setSelected(null)}
         onStatusChange={(status, rate, date) => { void updateStatus(status, rate, date) }}
         onAddNote={addClientNote}
+        onRecordPayment={addScheduledPayment}
         onArchive={() => { void archiveClient() }}
         onRestore={() => { void restoreClient() }}
       />}
@@ -1103,10 +1250,144 @@ function ApplicationTable({
   )
 }
 
+function ScheduledPaymentItem({
+  scheduledPayment,
+  paymentRecords,
+  proofLinks,
+  disabled,
+  onRecordPayment,
+}: {
+  scheduledPayment: ScheduledPayment
+  paymentRecords: PaymentRecord[]
+  proofLinks: Record<string, string>
+  disabled: boolean
+  onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
+}) {
+  const [amount, setAmount] = useState(centsToInput(scheduledPayment.amountCents))
+  const [paymentDate, setPaymentDate] = useState(localDateInputValue())
+  const [reference, setReference] = useState('')
+  const [proof, setProof] = useState<File | null>(null)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const proofInput = useRef<HTMLInputElement>(null)
+  const installmentPayments = paymentRecords.filter((payment) => payment.scheduled_due_date === scheduledPayment.dueDate)
+  const paidCents = installmentPayments.reduce((total, payment) => total + decimalToCents(payment.amount), 0n)
+  const remainingCents = paidCents >= scheduledPayment.amountCents ? 0n : scheduledPayment.amountCents - paidCents
+  const paymentStatus = remainingCents === 0n
+    ? 'Paid'
+    : paidCents > 0n
+      ? 'Partially paid'
+      : scheduledPayment.dueDate < localDateInputValue()
+        ? 'Overdue'
+        : 'Unpaid'
+
+  useEffect(() => {
+    setAmount(centsToInput(remainingCents))
+  }, [remainingCents])
+
+  function chooseProof(file: File | undefined) {
+    setError('')
+    if (!file) {
+      setProof(null)
+      return
+    }
+    if (!allowedPaymentProofTypes.includes(file.type)) {
+      setProof(null)
+      setError('Choose a JPG, PNG, WEBP, or PDF proof.')
+      return
+    }
+    if (file.size > maxFileSize) {
+      setProof(null)
+      setError('The payment proof must be smaller than 10 MB.')
+      return
+    }
+    setProof(file)
+  }
+
+  async function submitPayment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    let paymentCents: bigint
+    try {
+      paymentCents = decimalToCents(moneyToDecimal(amount))
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Enter a valid payment amount.'))
+      return
+    }
+    if (paymentCents <= 0n || paymentCents > remainingCents) {
+      setError(`Enter an amount greater than zero and no more than ${formatCents(remainingCents)}.`)
+      return
+    }
+    if (!parseDateOnly(paymentDate)) {
+      setError('Choose a valid payment date.')
+      return
+    }
+    if (!proof) {
+      setError('Upload proof of payment before recording this installment.')
+      return
+    }
+
+    setSaving(true)
+    const saved = await onRecordPayment({
+      dueDate: scheduledPayment.dueDate,
+      amount: centsToInput(paymentCents),
+      paymentDate,
+      reference,
+      proof,
+    })
+    if (saved) {
+      setReference('')
+      setProof(null)
+      if (proofInput.current) proofInput.current.value = ''
+    }
+    setSaving(false)
+  }
+
+  return (
+    <li className="scheduled-payment-item">
+      <div className="scheduled-payment-heading">
+        <span><small>Due date</small><b>{formatDateOnly(scheduledPayment.dueDate, { day: 'numeric', month: 'short', year: 'numeric' })}</b></span>
+        <span><small>Scheduled amount</small><b>{formatCents(scheduledPayment.amountCents)}</b></span>
+        <span><small>Paid to date</small><b>{formatCents(paidCents)}</b></span>
+        <i className={`payment-status ${paymentStatus.toLowerCase().replace(' ', '-')}`}>{paymentStatus}</i>
+      </div>
+      {installmentPayments.length > 0 && (
+        <div className="payment-receipts">
+          {installmentPayments.map((payment) => (
+            <div className="payment-receipt-row" key={payment.id}>
+              <span>{formatCents(decimalToCents(payment.amount))} · {new Date(payment.payment_date).toLocaleDateString('en-PH')}</span>
+              {payment.reference && <small>Ref: {payment.reference}</small>}
+              {proofLinks[payment.id]
+                ? <a href={proofLinks[payment.id]} target="_blank" rel="noreferrer"><FileCheck2 size={13} /> View proof</a>
+                : <small>{payment.proof_path ? 'Proof link unavailable' : 'No proof attached'}</small>}
+            </div>
+          ))}
+        </div>
+      )}
+      {remainingCents > 0n && (
+        <form className="scheduled-payment-form" onSubmit={(event) => { void submitPayment(event) }}>
+          <label className="field">Amount received<input required type="number" inputMode="decimal" min="0.01" max={centsToInput(remainingCents)} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+          <label className="field">Payment date<input required type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} /></label>
+          <label className="field payment-reference">Reference (optional)<input value={reference} maxLength={160} onChange={(event) => setReference(event.target.value)} placeholder="Transaction or receipt number" /></label>
+          <label className="field payment-proof-field">Payment proof (JPG, PNG, WEBP, PDF)<input ref={proofInput} required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseProof(event.target.files?.[0])} /></label>
+          {proof && <span className="payment-proof-name">{proof.name}</span>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="button-primary button-compact" type="submit" disabled={disabled || saving}>{saving ? 'Saving payment…' : 'Record payment'}</button>
+        </form>
+      )}
+    </li>
+  )
+}
+
 function ApplicationDialog({
   application,
   documents,
   documentError,
+  payments,
+  paymentProofLinks,
+  paymentsLoading,
+  paymentError,
+  paymentLoadError,
   notes,
   notesLoading,
   noteError,
@@ -1116,12 +1397,18 @@ function ApplicationDialog({
   onClose,
   onStatusChange,
   onAddNote,
+  onRecordPayment,
   onArchive,
   onRestore,
 }: {
   application: LoanRecord
   documents: DocumentLinks | null
   documentError: string
+  payments: PaymentRecord[]
+  paymentProofLinks: Record<string, string>
+  paymentsLoading: boolean
+  paymentError: string
+  paymentLoadError: string
   notes: ClientNote[]
   notesLoading: boolean
   noteError: string
@@ -1131,6 +1418,7 @@ function ApplicationDialog({
   onClose: () => void
   onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) => void
   onAddNote: (note: string) => Promise<boolean>
+  onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
   onArchive: () => void
   onRestore: () => void
 }) {
@@ -1138,6 +1426,8 @@ function ApplicationDialog({
   const [interestRateInput, setInterestRateInput] = useState('')
   const [disbursedAtInput, setDisbursedAtInput] = useState(localDateInputValue())
   const [approvalError, setApprovalError] = useState('')
+  const [invoiceError, setInvoiceError] = useState('')
+  const [generatingInvoice, setGeneratingInvoice] = useState(false)
   const [noteDraft, setNoteDraft] = useState('')
   const isArchived = client.archived_at !== null
   const isPending = client.status === 'pending' && !isArchived
@@ -1161,8 +1451,226 @@ function ApplicationDialog({
     setInterestRateInput('')
     setDisbursedAtInput(application.disbursed_at ?? localDateInputValue())
     setApprovalError('')
+    setInvoiceError('')
     setNoteDraft('')
   }, [application.id, application.disbursed_at])
+
+  async function downloadInvoice() {
+    if (!hasDisbursementDate || !totalReturnCents || schedule.length === 0) {
+      setInvoiceError('The approved loan does not have a complete repayment schedule.')
+      return
+    }
+
+    setGeneratingInvoice(true)
+    setInvoiceError('')
+    try {
+      const { jsPDF } = await import('jspdf')
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+      const pageWidth = pdf.internal.pageSize.getWidth()
+      const pageHeight = pdf.internal.pageSize.getHeight()
+      const margin = 17
+      const contentWidth = pageWidth - margin * 2
+      const php = (cents: bigint) => formatCents(cents).replace('₱', 'PHP ')
+      let y = 47
+
+      pdf.setProperties({ title: `E-Loan Invoice ${application.id}`, author: 'E-Loan' })
+      pdf.setFillColor(36, 80, 57)
+      pdf.rect(0, 0, pageWidth, 37, 'F')
+      pdf.setTextColor(255, 255, 255)
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(20)
+      pdf.text('E-Loan', margin, 17)
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(9)
+      pdf.text('Emergency Loan', margin, 24)
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(10)
+      pdf.text('LOAN INVOICE & REPAYMENT SCHEDULE', pageWidth - margin, 17, { align: 'right' })
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(8)
+      pdf.text(`Reference ${application.id}`, pageWidth - margin, 24, { align: 'right' })
+
+      const drawField = (label: string, value: string, x: number, rowY: number, labelWidth = 31) => {
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(7)
+        pdf.setTextColor(112, 126, 115)
+        pdf.text(label.toUpperCase(), x, rowY)
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(9)
+        pdf.setTextColor(41, 58, 46)
+        const lines = pdf.splitTextToSize(value || '—', contentWidth / 2 - labelWidth - 3)
+        pdf.text(lines, x + labelWidth, rowY)
+        return Math.max(1, lines.length) * 4.2
+      }
+
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(8)
+      pdf.setTextColor(43, 101, 74)
+      pdf.text('BORROWER DETAILS', margin, y)
+      y += 7
+      const firstColumnX = margin
+      const secondColumnX = margin + contentWidth / 2
+      const borrowerRows: Array<[string, string, string, string]> = [
+        ['Borrower', `${client.first_name} ${client.last_name}`, 'Issued', new Date().toLocaleDateString('en-PH')],
+        ['Contact', displayContactNumber(client.contact_number), 'Email', client.email],
+        ['Address', client.address, 'Disbursed', application.disbursed_at ? formatDateOnly(application.disbursed_at) : 'Not recorded'],
+      ]
+      borrowerRows.forEach(([leftLabel, leftValue, rightLabel, rightValue]) => {
+        const rowHeight = Math.max(
+          drawField(leftLabel, leftValue, firstColumnX, y),
+          drawField(rightLabel, rightValue, secondColumnX, y),
+        )
+        y += rowHeight + 4
+      })
+
+      y += 2
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(8)
+      pdf.setTextColor(43, 101, 74)
+      pdf.text('LOAN SUMMARY', margin, y)
+      y += 4
+      pdf.setDrawColor(225, 232, 223)
+      pdf.setFillColor(247, 249, 245)
+      pdf.roundedRect(margin, y, contentWidth, 23, 2, 2, 'FD')
+      const summaries: Array<[string, string]> = [
+        ['PRINCIPAL', php(decimalToCents(application.principal_amount))],
+        ['TOTAL INTEREST', `${rateLabel(application.interest_rate)} · ${php(interestCents ?? 0n)}`],
+        ['TOTAL TO REPAY', php(totalReturnCents)],
+        ['PAYMENT TERMS', `${termLabel(application.term_code, application.term_months)} · ${paymentFrequencyLabel(application.payment_frequency, application.payment_day)}`],
+      ]
+      summaries.forEach(([label, value], index) => {
+        const column = index % 2
+        const row = Math.floor(index / 2)
+        const x = margin + 5 + column * (contentWidth / 2)
+        const itemY = y + 6 + row * 10
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(6.5)
+        pdf.setTextColor(112, 126, 115)
+        pdf.text(label, x, itemY)
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(8)
+        pdf.setTextColor(41, 58, 46)
+        pdf.text(pdf.splitTextToSize(value, contentWidth / 2 - 10), x, itemY + 4)
+      })
+      y += 31
+
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(8)
+      pdf.setTextColor(43, 101, 74)
+      pdf.text('SCHEDULED PAYMENTS', margin, y)
+      y += 4
+      const columns = [margin, margin + 14, margin + 60, margin + 106, margin + 148, margin + contentWidth]
+      const headerY = y
+      pdf.setFillColor(239, 244, 237)
+      pdf.rect(margin, headerY, contentWidth, 8, 'F')
+      pdf.setFontSize(6.5)
+      pdf.setTextColor(78, 96, 82)
+      pdf.text('#', columns[0] + 2, headerY + 5.3)
+      pdf.text('DUE DATE', columns[1] + 2, headerY + 5.3)
+      pdf.text('SCHEDULED (PHP)', columns[2] + 2, headerY + 5.3)
+      pdf.text('PAID (PHP)', columns[3] + 2, headerY + 5.3)
+      pdf.text('STATUS', columns[4] + 2, headerY + 5.3)
+      y += 8
+
+      schedule.forEach((scheduledPayment, index) => {
+        const paid = payments
+          .filter((payment) => payment.scheduled_due_date === scheduledPayment.dueDate)
+          .reduce((sum, payment) => sum + decimalToCents(payment.amount), 0n)
+        const status = paid >= scheduledPayment.amountCents
+          ? 'Paid'
+          : paid > 0n
+            ? 'Partially paid'
+            : 'Unpaid'
+        if (index % 2 === 1) {
+          pdf.setFillColor(250, 251, 249)
+          pdf.rect(margin, y, contentWidth, 8, 'F')
+        }
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(7.5)
+        pdf.setTextColor(52, 69, 57)
+        pdf.text(String(index + 1), columns[0] + 2, y + 5.3)
+        pdf.text(formatDateOnly(scheduledPayment.dueDate, { day: 'numeric', month: 'short', year: 'numeric' }), columns[1] + 2, y + 5.3)
+        pdf.text(php(scheduledPayment.amountCents), columns[2] + 2, y + 5.3)
+        pdf.text(php(paid), columns[3] + 2, y + 5.3)
+        pdf.text(status, columns[4] + 2, y + 5.3)
+        pdf.setDrawColor(232, 237, 230)
+        pdf.line(margin, y + 8, margin + contentWidth, y + 8)
+        y += 8
+      })
+
+      y += 9
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(8)
+      pdf.setTextColor(43, 101, 74)
+      pdf.text('TERMS AND CONDITIONS', margin, y)
+      y += 5
+      const terms = [
+        '1. The borrower acknowledges the principal, total interest rate, total repayment amount, and due dates shown in this invoice.',
+        '2. The borrower agrees to pay each installment by its scheduled due date using the payment method confirmed by E-Loan.',
+        '3. The interest shown is the total flat interest for this loan. This invoice does not add undisclosed fees or penalties; any additional charge must be separately disclosed in a lawful written agreement.',
+        '4. A payment is credited when received and recorded by E-Loan. The borrower should keep payment confirmations and promptly report any discrepancy.',
+        '5. Any change to the amount, rate, or schedule must be agreed to in writing by both parties. The borrower should contact E-Loan before a due date if unable to pay as scheduled.',
+        '6. By signing below, both parties confirm they have reviewed this schedule and received a copy. The borrower signature acknowledges these terms and does not waive rights under applicable law.',
+      ]
+      terms.forEach((term) => {
+        const lines = pdf.splitTextToSize(term, contentWidth)
+        const height = lines.length * 3.8 + 2
+        if (y + height > pageHeight - 39) {
+          pdf.addPage()
+          y = 20
+        }
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(7)
+        pdf.setTextColor(69, 83, 72)
+        pdf.text(lines, margin, y)
+        y += height
+      })
+
+      const legalNotice = 'Administrative loan summary. Have this document and all lending terms reviewed for compliance with applicable Philippine laws before use.'
+      const noticeLines = pdf.splitTextToSize(legalNotice, contentWidth)
+      if (y + noticeLines.length * 3.8 + 34 > pageHeight - 12) {
+        pdf.addPage()
+        y = 20
+      }
+      y += 2
+      pdf.setFont('helvetica', 'italic')
+      pdf.setFontSize(6.5)
+      pdf.setTextColor(125, 135, 125)
+      pdf.text(noticeLines, margin, y)
+      y += noticeLines.length * 3.8 + 13
+      pdf.setDrawColor(109, 127, 111)
+      const signatureWidth = (contentWidth - 18) / 2
+      pdf.line(margin, y + 8, margin + signatureWidth, y + 8)
+      pdf.line(margin + signatureWidth + 18, y + 8, margin + contentWidth, y + 8)
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(7)
+      pdf.setTextColor(59, 76, 63)
+      pdf.text('BORROWER SIGNATURE', margin, y + 13)
+      pdf.text('E-LOAN REPRESENTATIVE', margin + signatureWidth + 18, y + 13)
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(6.5)
+      pdf.setTextColor(120, 132, 121)
+      pdf.text(`Printed name: ${client.first_name} ${client.last_name}`, margin, y + 18)
+      pdf.text('Printed name: __________________________', margin + signatureWidth + 18, y + 18)
+      pdf.text('Date: __________________', margin, y + 23)
+      pdf.text('Date: __________________', margin + signatureWidth + 18, y + 23)
+
+      const pageCount = pdf.getNumberOfPages()
+      for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+        pdf.setPage(pageNumber)
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(6.5)
+        pdf.setTextColor(145, 153, 145)
+        pdf.text('E-Loan · Emergency Loan', margin, pageHeight - 7)
+        pdf.text(`${pageNumber} / ${pageCount}`, pageWidth - margin, pageHeight - 7, { align: 'right' })
+      }
+      pdf.save(`E-Loan-${application.id}-invoice.pdf`)
+    } catch (cause) {
+      setInvoiceError(getErrorMessage(cause, 'Unable to generate the loan invoice PDF.'))
+    } finally {
+      setGeneratingInvoice(false)
+    }
+  }
 
   function approveApplication() {
     setApprovalError('')
@@ -1241,10 +1749,29 @@ function ApplicationDialog({
             {approvalError && <p className="form-error" role="alert">{approvalError}</p>}
             {actionError && <p className="form-error" role="alert">{actionError}</p>}
             {schedule.length > 0 ? (
-              <details className="schedule-details">
+              <>
+                {hasDisbursementDate && (
+                  <div className="invoice-actions">
+                    <button className="button-secondary" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
+                      <ArrowDownToLine size={15} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
+                    </button>
+                    {invoiceError && <p className="form-error" role="alert">{invoiceError}</p>}
+                  </div>
+                )}
+                {paymentError && <p className="form-error" role="alert">{paymentError}</p>}
+                {paymentsLoading ? <p className="documents-loading">Loading payment records…</p> : null}
+                <details className="schedule-details" open={hasDisbursementDate}>
                 <summary>{schedule.length} equal scheduled payments · {paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</summary>
-                <ol>{schedule.map((payment) => <li key={payment.dueDate}><span>{formatDateOnly(payment.dueDate, { day: 'numeric', month: 'short', year: 'numeric' })}</span><b>{formatCents(payment.amountCents)}</b></li>)}</ol>
-              </details>
+                  <ol>{schedule.map((payment) => <ScheduledPaymentItem
+                    key={payment.dueDate}
+                    scheduledPayment={payment}
+                    paymentRecords={payments}
+                    proofLinks={paymentProofLinks}
+                    disabled={paymentsLoading || Boolean(paymentLoadError)}
+                    onRecordPayment={onRecordPayment}
+                  />)}</ol>
+                </details>
+              </>
             ) : isPending && <p className="calculation-note">{!rateIsValid ? 'Enter the total interest percentage for this loan to preview the payment schedule.' : 'Enter a valid disbursement date to preview the payment schedule.'}</p>}
           </section>
           <section className="detail-section"><h3>Identity documents</h3><div className="document-list">

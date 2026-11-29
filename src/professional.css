@@ -251,9 +251,32 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .calculation-note { margin: 9px 0 0; color: #8b968c; font-size: 8px; line-height: 1.6; }
 .schedule-details { margin-top: 11px; border: 1px solid #e9ede7; border-radius: 7px; color: #647367; font-size: 9px; }
 .schedule-details summary { padding: 10px 12px; cursor: pointer; font-weight: 600; }
-.schedule-details ol { max-height: 210px; overflow-y: auto; margin: 0; padding: 0 12px 9px; list-style: none; }
-.schedule-details li { min-height: 29px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #eff1ed; }
-.schedule-details li b { color: #42584a; font-weight: 600; }
+.schedule-details ol { margin: 0; padding: 0 12px 9px; list-style: none; }
+.schedule-details li.scheduled-payment-item { display: block; padding: 11px 0; border-top: 1px solid #eff1ed; }
+.scheduled-payment-heading { display: grid; grid-template-columns: 1.1fr 1fr 1fr auto; align-items: center; gap: 10px; }
+.scheduled-payment-heading > span { display: grid; gap: 4px; }
+.scheduled-payment-heading small { color: #929d93; font-size: 8px; }
+.scheduled-payment-heading b { color: #42584a; font-size: 9px; font-weight: 600; }
+.payment-status { border-radius: 12px; padding: 4px 7px; background: #f0f2ed; color: #758076; font-size: 8px; font-style: normal; font-weight: 600; white-space: nowrap; }
+.payment-status.paid { background: #eaf3e9; color: #3d7049; }
+.payment-status.partially-paid { background: #f7f1df; color: #92733b; }
+.payment-status.overdue { background: #faece9; color: #a4483d; }
+.payment-receipts { display: grid; gap: 5px; margin-top: 8px; }
+.payment-receipt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #728075; font-size: 8px; }
+.payment-receipt-row small { color: #929d93; font-size: 8px; }
+.payment-receipt-row a { display: inline-flex; align-items: center; gap: 4px; color: #52785b; font-weight: 600; text-decoration: none; }
+.payment-receipt-row a:hover { color: var(--green-dark); text-decoration: underline; }
+.scheduled-payment-form { margin-top: 9px; padding: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; border: 1px solid #edf0ea; border-radius: 6px; background: #fbfcfa; }
+.scheduled-payment-form .field { gap: 5px; font-size: 8px; }
+.scheduled-payment-form .field input { height: 34px; padding-inline: 8px; font-size: 9px; }
+.scheduled-payment-form .payment-proof-field input { height: auto; min-height: 34px; padding: 7px; }
+.scheduled-payment-form .payment-reference { grid-column: 1 / -1; }
+.payment-proof-name { grid-column: 1 / -1; overflow: hidden; color: #728075; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.scheduled-payment-form .form-error { grid-column: 1 / -1; margin: 0; }
+.scheduled-payment-form .button-primary { justify-self: start; }
+.invoice-actions { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.invoice-actions .button-secondary { min-height: 34px; font-size: 9px; }
+.invoice-actions .form-error { margin: 0; }
 .document-list { display: grid; gap: 8px; }
 .document-list a { min-height: 49px; padding: 8px 10px; display: flex; align-items: center; gap: 9px; border: 1px solid #e9ede7; border-radius: 6px; color: #5a7660; text-decoration: none; }
 .document-list a:hover { border-color: #c8d8c8; background: #fbfcfa; }
@@ -333,6 +356,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .step-indicator li:not(:last-child)::after { margin: 0 1px; }
   .step-number { width: 22px; height: 22px; flex-basis: 22px; }
   .form-grid, .upload-grid { grid-template-columns: 1fr; gap: 14px; }
+  .scheduled-payment-form { grid-template-columns: 1fr; }
+  .scheduled-payment-form .payment-reference, .scheduled-payment-form .form-error, .payment-proof-name { grid-column: auto; }
   .field-wide, .review-note { grid-column: auto; }
   .upload-card { min-height: 150px; }
   .form-actions { padding-top: 22px; }

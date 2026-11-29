@@ -1,4 +1,4 @@
-# Haven Lending
+# E-Loan (Emergency Loan)
 
 A lending application and client review workspace built with React, TypeScript, Vite, and Supabase.
 
@@ -27,7 +27,7 @@ Restart Vite after changing `.env.local`. Never put a Supabase service-role key 
 
 ## Supabase setup
 
-For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql`, `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql`, `supabase/migrations/20261129140000_total_loan_interest_and_15_day_schedule.sql`, `supabase/migrations/20261129150000_archive_applicants_and_notes.sql`, `supabase/migrations/20261129151000_restore_archived_applicants.sql`, and `supabase/migrations/20261129152000_philippine_contact_and_selfie_only.sql` in order before deploying the matching frontend. These migrations preserve submitted applications while adding signed application terms, total-term interest, the every-15-days cadence, applicant history, timestamped notes, applicant restoration, and selfie-only application uploads.
+For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql`, `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql`, `supabase/migrations/20261129140000_total_loan_interest_and_15_day_schedule.sql`, `supabase/migrations/20261129150000_archive_applicants_and_notes.sql`, `supabase/migrations/20261129151000_restore_archived_applicants.sql`, `supabase/migrations/20261129152000_philippine_contact_and_selfie_only.sql`, and `supabase/migrations/20261129153000_loan_invoices_and_payment_proofs.sql` in order before deploying the matching frontend. These migrations preserve submitted applications while adding signed application terms, total-term interest, applicant history, selfie-only application uploads, and private payment-proof storage.
 
 The application accepts Philippine mobile numbers in `09XX XXX XXXX` format (11 digits beginning with `09`) and requires the typed signature to match the applicant's registered first and last name. Applicants upload one photo of themselves holding their government ID; new submissions do not upload or store a separate ID image.
 
@@ -35,7 +35,9 @@ Applicants choose a 1-week, 2-week, 1-month, or 2-month term. Weekly terms use w
 
 Staff enter the actual disbursement date and the total interest percentage for each application when approving it. For example, a 30% rate on ₱10,000 adds ₱3,000 interest for a total repayment of ₱13,000, regardless of whether the term is one week or two months. Interest is flat and non-compounding on the original principal; equal installments divide the total repayment as evenly as possible to the cent. Existing loans retain their original monthly-rate calculation.
 
-The admin overview separates disbursed principal from expected repayment and projected interest. These are portfolio projections, not collections or balances: the dashboard does not currently record payments or fees.
+Once a loan is approved, staff can download a PDF loan invoice with the borrower, approved interest rate, repayment terms, scheduled installments, payment status, terms and conditions, and signature lines for both parties. The PDF is an administrative template and should be reviewed for compliance with applicable Philippine laws before use.
+
+Staff can record full or partial payments against each scheduled installment and attach a JPG, PNG, WEBP, or PDF proof (up to 10 MB). Proofs are stored in the private `loan-payment-proofs` bucket and can be viewed by authorized staff. Payment totals are shown per installment; portfolio projections do not deduct collections or include fees.
 
 Admins can archive applicants from their application details and restore them from History to the active application list. Archived records, submitted identity photos, and dated notes remain available in History until restored; archived records cannot be hard-deleted through the database. Notes are append-only and receive their timestamp and author from the database.
 
