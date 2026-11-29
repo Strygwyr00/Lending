@@ -133,6 +133,11 @@ alter table public.clients
         and terms_version = 'application-v1'
         and terms_accepted_at is not null
       )
+      or (
+        terms_signer_name is null
+        and terms_version = 'application-v2'
+        and terms_accepted_at is not null
+      )
     );
 
 create table if not exists public.payments (
@@ -443,14 +448,19 @@ begin
   if p_purpose is null or length(btrim(p_purpose)) = 0 or length(p_purpose) > 500 then
     raise exception 'Enter a brief loan purpose.';
   end if;
-  if p_terms_signer_name is null or length(btrim(p_terms_signer_name)) = 0 or length(btrim(p_terms_signer_name)) > 160 then
-    raise exception 'Sign the application terms with your full name.';
-  end if;
-  if lower(regexp_replace(btrim(p_terms_signer_name), '[[:space:]]+', ' ', 'g'))
-     is distinct from lower(regexp_replace(btrim(p_first_name) || ' ' || btrim(p_last_name), '[[:space:]]+', ' ', 'g')) then
-    raise exception 'Sign using the same full name you entered in your application details.';
-  end if;
-  if p_terms_version is distinct from 'application-v1' then
+  if p_terms_version = 'application-v1' then
+    if p_terms_signer_name is null or length(btrim(p_terms_signer_name)) = 0 or length(btrim(p_terms_signer_name)) > 160 then
+      raise exception 'Sign the application terms with your full name.';
+    end if;
+    if lower(regexp_replace(btrim(p_terms_signer_name), '[[:space:]]+', ' ', 'g'))
+       is distinct from lower(regexp_replace(btrim(p_first_name) || ' ' || btrim(p_last_name), '[[:space:]]+', ' ', 'g')) then
+      raise exception 'Sign using the same full name you entered in your application details.';
+    end if;
+  elsif p_terms_version = 'application-v2' then
+    if p_terms_signer_name is not null then
+      raise exception 'Typed signatures are not collected for the current application terms.';
+    end if;
+  else
     raise exception 'Review and accept the current application terms.';
   end if;
 
@@ -463,7 +473,8 @@ begin
     p_client_id, btrim(p_first_name), btrim(p_last_name),
     btrim(p_first_name) || ' ' || btrim(p_last_name), btrim(p_contact_number),
     lower(btrim(p_email)), btrim(p_address), null, p_selfie_path,
-    btrim(p_terms_signer_name), p_terms_version, now(), 'pending'
+    case when p_terms_version = 'application-v1' then btrim(p_terms_signer_name) else null end,
+    p_terms_version, now(), 'pending'
   );
 
   v_loan_id := 'LN-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));

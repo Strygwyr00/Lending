@@ -35,7 +35,7 @@ type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | '
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'History'
 
-const applicationTermsVersion = 'application-v1'
+const applicationTermsVersion = 'application-v2'
 
 type ClientRecord = {
   id: string
@@ -89,7 +89,6 @@ type FormValues = {
   term: RepaymentTerm | ''
   paymentFrequency: PaymentFrequency
   purpose: string
-  termsSignerName: string
 }
 
 type ScheduledPayment = {
@@ -132,7 +131,6 @@ const initialForm: FormValues = {
   term: '',
   paymentFrequency: 'monthly',
   purpose: '',
-  termsSignerName: '',
 }
 
 const allowedSelfieTypes = ['image/jpeg', 'image/png', 'image/webp']
@@ -152,10 +150,6 @@ function isValidPhilippineContactNumber(value: string) {
 
 function displayContactNumber(value: string) {
   return isValidPhilippineContactNumber(value) ? formatPhilippineContactNumber(value) : value
-}
-
-function normalizeLegalName(value: string) {
-  return value.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -451,10 +445,6 @@ function ClientGateway() {
       setError('Upload your selfie with ID, confirm identity consent, and complete the loan terms.')
       return
     }
-    if (normalizeLegalName(form.termsSignerName) !== normalizeLegalName(`${form.firstName} ${form.lastName}`)) {
-      setError('Sign using the same full name you entered in your application details.')
-      return
-    }
 
     setSaving(true)
     setError('')
@@ -485,7 +475,7 @@ function ClientGateway() {
         p_payment_frequency: form.paymentFrequency,
         p_payment_day: null,
         p_purpose: form.purpose.trim(),
-        p_terms_signer_name: form.termsSignerName.trim(),
+        p_terms_signer_name: null,
         p_terms_version: applicationTermsVersion,
       })
       if (application.error) throw application.error
@@ -507,12 +497,8 @@ function ClientGateway() {
       setError('Upload a selfie with your ID and confirm the identity consent statement before continuing.')
       return
     }
-    if (step === 3 && (!termsAccepted || !form.termsSignerName.trim())) {
-      setError('Accept the application terms and sign with your full name before submitting.')
-      return
-    }
-    if (step === 3 && normalizeLegalName(form.termsSignerName) !== normalizeLegalName(`${form.firstName} ${form.lastName}`)) {
-      setError('Sign using the same full name you entered in your application details.')
+    if (step === 3 && !termsAccepted) {
+      setError('Accept the application terms before submitting.')
       return
     }
     if (step < 3) {
@@ -621,8 +607,7 @@ function ClientGateway() {
                     <li>If approved, the rate, any fees, and final repayment schedule will be communicated separately. This application does not itself finalize a loan.</li>
                   </ul>
                   <label className="consent terms-acceptance"><input required type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I have read and agree to these application terms.</span></label>
-                  <label className="field signature-field">Type your full legal name to sign<input required autoComplete="name" value={form.termsSignerName} onChange={(event) => { update('termsSignerName', event.target.value); setError('') }} placeholder="e.g. Alex Santos" maxLength={160} />{form.termsSignerName.trim() && normalizeLegalName(form.termsSignerName) !== normalizeLegalName(`${form.firstName} ${form.lastName}`) && <small className="field-error" role="alert">Use the same full name entered in your application details.</small>}</label>
-                  <p className="terms-disclosure">This acknowledgement is for application review only; it is not the final loan agreement.</p>
+                  <p className="terms-disclosure">This checkbox records acceptance for application review only; it is not the final loan agreement.</p>
                 </section>
               </div>
             )}
@@ -1899,7 +1884,7 @@ function ApplicationDialog({
             ) : <p className="documents-loading">No notes yet.</p>}
           </section>
           <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Loan / payment reference</small><strong className="loan-reference-value">{application.id}</strong></div><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div><p className="calculation-note">Give the payment reference above when making a payment so it can be matched to this loan.</p></section>
-          <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_signer_name && client.terms_accepted_at ? <div className="loan-summary projection-summary"><div><small>Signed by</small><strong>{client.terms_signer_name}</strong></div><div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms signature was recorded for this application.</p>}</section>
+          <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_accepted_at ? <div className="loan-summary projection-summary">{client.terms_signer_name && <div><small>Legacy typed signature</small><strong>{client.terms_signer_name}</strong></div>}{!client.terms_signer_name && <div><small>Acceptance method</small><strong>Checkbox</strong></div>}<div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms acceptance was recorded for this application.</p>}</section>
           <section className="detail-section">
             <h3>{isPending ? 'Approval terms and projected return' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
             {isPending ? (
