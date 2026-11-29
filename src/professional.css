@@ -213,7 +213,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .payment-history-table tbody td { height: 66px; }
 .payment-amount { color: #3e5846; font-size: 10px; }
 .payment-proof-status { color: #9ba49b; font-size: 8px; }
-.payment-proof-status.attached { color: #42774f; font-weight: 600; }
+.payment-proof-link { padding: 2px 0; border: 0; background: transparent; color: #42774f; font-size: 8px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.payment-proof-link:hover { color: var(--green-dark); }
 .payment-open-button { padding: 6px 9px; border: 1px solid #dfe8dc; border-radius: 5px; background: #f7faf5; color: #52705a; font-size: 8px; font-weight: 600; white-space: nowrap; }
 .payment-open-button:hover:not(:disabled) { border-color: #b7cbb4; background: #eef5eb; }
 .payment-open-button:disabled { cursor: not-allowed; opacity: .55; }

@@ -779,6 +779,25 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setPaymentHistoryLoading(false)
   }, [])
 
+  async function viewPaymentProof(payment: PaymentRecord) {
+    if (!supabase || !payment.proof_path) return
+    const proofWindow = window.open('about:blank', '_blank')
+    if (!proofWindow) {
+      setPaymentHistoryError('Allow pop-ups to open the payment proof in a new tab.')
+      return
+    }
+    proofWindow.opener = null
+    const { data, error } = await supabase.storage
+      .from('loan-payment-proofs')
+      .createSignedUrl(payment.proof_path, 600)
+    if (error || !data?.signedUrl) {
+      proofWindow.close()
+      setPaymentHistoryError(error?.message ?? 'Could not create a secure link to the payment proof.')
+      return
+    }
+    proofWindow.location.href = data.signedUrl
+  }
+
   useEffect(() => {
     if (isAdmin !== true || !supabase) return
     void loadApplications()
@@ -1217,6 +1236,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
             onQueryChange={setPaymentSearch}
             onRefresh={() => { void loadPaymentHistory() }}
             onOpen={openDetails}
+            onViewProof={viewPaymentProof}
           />
         )}
 
@@ -1343,6 +1363,7 @@ function PaymentHistoryTable({
   onQueryChange,
   onRefresh,
   onOpen,
+  onViewProof,
 }: {
   payments: PaymentRecord[]
   applicationsById: Map<string, LoanRecord>
@@ -1352,6 +1373,7 @@ function PaymentHistoryTable({
   onQueryChange: (value: string) => void
   onRefresh: () => void
   onOpen: (application: LoanRecord) => void
+  onViewProof: (payment: PaymentRecord) => void
 }) {
   return (
     <section className="applications-panel">
@@ -1380,7 +1402,9 @@ function PaymentHistoryTable({
                     <td>{new Date(payment.payment_date).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</td>
                     <td>{payment.scheduled_due_date ? formatDateOnly(payment.scheduled_due_date) : 'Unscheduled'}</td>
                     <td>{payment.reference || '—'}</td>
-                    <td><span className={payment.proof_path ? 'payment-proof-status attached' : 'payment-proof-status'}>{payment.proof_path ? 'Attached' : 'None'}</span></td>
+                    <td>{payment.proof_path
+                      ? <button className="payment-proof-link" type="button" aria-label={`View proof for ${payment.loan_id}`} onClick={() => onViewProof(payment)}>Attached</button>
+                      : <span className="payment-proof-status">None</span>}</td>
                     <td><button className="payment-open-button" disabled={!application} onClick={() => application && onOpen(application)}>View loan</button></td>
                   </tr>
                 )
