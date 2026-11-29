@@ -14,7 +14,7 @@ create table if not exists public.clients (
   contact_number text not null,
   email text not null,
   address text not null,
-  valid_id_url text not null,
+  valid_id_url text,
   selfie_with_id_url text not null,
   terms_signer_name text,
   terms_version text,
@@ -25,6 +25,7 @@ create table if not exists public.clients (
 );
 
 alter table public.clients add column if not exists archived_at timestamptz;
+alter table public.clients alter column valid_id_url drop not null;
 
 create table if not exists public.client_notes (
   id uuid primary key default gen_random_uuid(),
@@ -399,17 +400,14 @@ begin
   if p_last_name is null or length(btrim(p_last_name)) = 0 or length(p_last_name) > 80 then
     raise exception 'Enter a valid surname.';
   end if;
-  if p_contact_number is null or length(btrim(p_contact_number)) < 7 or length(p_contact_number) > 30 then
-    raise exception 'Enter a valid contact number.';
+  if p_contact_number is null or p_contact_number !~ '^09[0-9]{9}$' then
+    raise exception 'Enter an 11-digit Philippine contact number starting with 09.';
   end if;
   if p_email is null or length(p_email) > 254 or position('@' in p_email) < 2 then
     raise exception 'Enter a valid email address.';
   end if;
   if p_address is null or length(btrim(p_address)) = 0 or length(p_address) > 500 then
     raise exception 'Enter a valid home address.';
-  end if;
-  if p_valid_id_path !~ ('^' || p_client_id::text || '/valid-id\.(jpg|png|webp|pdf)$') then
-    raise exception 'The ID document path is invalid.';
   end if;
   if p_selfie_path !~ ('^' || p_client_id::text || '/selfie\.(jpg|png|webp)$') then
     raise exception 'The selfie document path is invalid.';
@@ -442,6 +440,10 @@ begin
   if p_terms_signer_name is null or length(btrim(p_terms_signer_name)) = 0 or length(btrim(p_terms_signer_name)) > 160 then
     raise exception 'Sign the application terms with your full name.';
   end if;
+  if lower(regexp_replace(btrim(p_terms_signer_name), '[[:space:]]+', ' ', 'g'))
+     is distinct from lower(regexp_replace(btrim(p_first_name) || ' ' || btrim(p_last_name), '[[:space:]]+', ' ', 'g')) then
+    raise exception 'Sign using the same full name you entered in your application details.';
+  end if;
   if p_terms_version is distinct from 'application-v1' then
     raise exception 'Review and accept the current application terms.';
   end if;
@@ -454,7 +456,7 @@ begin
   values (
     p_client_id, btrim(p_first_name), btrim(p_last_name),
     btrim(p_first_name) || ' ' || btrim(p_last_name), btrim(p_contact_number),
-    lower(btrim(p_email)), btrim(p_address), p_valid_id_path, p_selfie_path,
+    lower(btrim(p_email)), btrim(p_address), null, p_selfie_path,
     btrim(p_terms_signer_name), p_terms_version, now(), 'pending'
   );
 
@@ -581,12 +583,12 @@ values (
   'loan-documents',
   false,
   10485760,
-  array['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+  array['image/jpeg', 'image/png', 'image/webp']
 )
 on conflict (id) do update
 set public = false,
     file_size_limit = 10485760,
-    allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
 
 drop policy if exists "Authenticated admins read documents" on storage.objects;
 drop policy if exists "Anonymous clients upload documents" on storage.objects;
@@ -601,7 +603,7 @@ create policy "Applicants upload private loan documents"
 on storage.objects for insert to anon, authenticated
 with check (
   bucket_id = 'loan-documents'
-  and name ~ '^[0-9a-fA-F-]{36}/(valid-id\.(jpg|png|webp|pdf)|selfie\.(jpg|png|webp))$'
+  and name ~ '^[0-9a-fA-F-]{36}/selfie\.(jpg|png|webp)$'
 );
 
 -- After creating the staff account in Supabase Authentication, promote its profile:

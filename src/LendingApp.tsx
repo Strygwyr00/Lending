@@ -115,9 +115,27 @@ const initialForm: FormValues = {
   termsSignerName: '',
 }
 
-const allowedIdTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
 const allowedSelfieTypes = ['image/jpeg', 'image/png', 'image/webp']
 const maxFileSize = 10 * 1024 * 1024
+
+function formatPhilippineContactNumber(value: string) {
+  const digits = value.replace(/\D/g, '').slice(0, 11)
+  if (digits.length <= 4) return digits
+  if (digits.length <= 7) return `${digits.slice(0, 4)} ${digits.slice(4)}`
+  return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`
+}
+
+function isValidPhilippineContactNumber(value: string) {
+  return /^09\d{9}$/.test(value.replace(/\D/g, ''))
+}
+
+function displayContactNumber(value: string) {
+  return isValidPhilippineContactNumber(value) ? formatPhilippineContactNumber(value) : value
+}
+
+function normalizeLegalName(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase()
+}
 
 function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
@@ -351,7 +369,6 @@ function StepIndicator({ step }: { step: number }) {
 function ClientGateway() {
   const [step, setStep] = useState(1)
   const [form, setForm] = useState<FormValues>(initialForm)
-  const [validId, setValidId] = useState<File | null>(null)
   const [selfie, setSelfie] = useState<File | null>(null)
   const [consent, setConsent] = useState(false)
   const [termsAccepted, setTermsAccepted] = useState(false)
@@ -376,29 +393,24 @@ function ClientGateway() {
     }))
   }
 
-  function chooseFile(file: File | undefined, kind: 'id' | 'selfie') {
+  function chooseSelfie(file: File | undefined) {
     setError('')
     if (!file) {
-      if (kind === 'id') setValidId(null)
-      else setSelfie(null)
+      setSelfie(null)
       return
     }
 
-    const acceptedTypes = kind === 'id' ? allowedIdTypes : allowedSelfieTypes
-    if (!acceptedTypes.includes(file.type)) {
-      setError(kind === 'id' ? 'Choose a JPG, PNG, WEBP, or PDF for your ID.' : 'Choose a JPG, PNG, or WEBP selfie.')
-      if (kind === 'id') setValidId(null)
-      else setSelfie(null)
+    if (!allowedSelfieTypes.includes(file.type)) {
+      setError('Choose a JPG, PNG, or WEBP selfie.')
+      setSelfie(null)
       return
     }
     if (file.size > maxFileSize) {
-      setError('Each document must be smaller than 10 MB.')
-      if (kind === 'id') setValidId(null)
-      else setSelfie(null)
+      setError('The selfie must be smaller than 10 MB.')
+      setSelfie(null)
       return
     }
-    if (kind === 'id') setValidId(file)
-    else setSelfie(file)
+    setSelfie(file)
   }
 
   async function submitApplication() {
@@ -406,8 +418,16 @@ function ClientGateway() {
       setError('Applications are temporarily unavailable. Please try again later.')
       return
     }
-    if (!validId || !selfie || !consent || !termsAccepted || !form.termsSignerName.trim() || !form.term) {
-      setError('Complete identity consent, select the terms, and sign with your full name before submitting.')
+    if (!isValidPhilippineContactNumber(form.phone)) {
+      setError('Enter an 11-digit Philippine contact number starting with 09.')
+      return
+    }
+    if (!selfie || !consent || !termsAccepted || !form.term) {
+      setError('Upload your selfie with ID, confirm identity consent, and complete the loan terms.')
+      return
+    }
+    if (normalizeLegalName(form.termsSignerName) !== normalizeLegalName(`${form.firstName} ${form.lastName}`)) {
+      setError('Sign using the same full name you entered in your application details.')
       return
     }
 
@@ -418,15 +438,10 @@ function ClientGateway() {
       'image/jpeg': 'jpg',
       'image/png': 'png',
       'image/webp': 'webp',
-      'application/pdf': 'pdf',
     }
-    const idPath = `${clientId}/valid-id.${extensionForType[validId.type]}`
     const selfiePath = `${clientId}/selfie.${extensionForType[selfie.type]}`
 
     try {
-      const idUpload = await supabase.storage.from('loan-documents').upload(idPath, validId, { upsert: false })
-      if (idUpload.error) throw idUpload.error
-
       const selfieUpload = await supabase.storage.from('loan-documents').upload(selfiePath, selfie, { upsert: false })
       if (selfieUpload.error) throw selfieUpload.error
 
@@ -434,10 +449,10 @@ function ClientGateway() {
         p_client_id: clientId,
         p_first_name: form.firstName.trim(),
         p_last_name: form.lastName.trim(),
-        p_contact_number: form.phone.trim(),
+        p_contact_number: form.phone.replace(/\D/g, ''),
         p_email: form.email.trim(),
         p_address: form.address.trim(),
-        p_valid_id_path: idPath,
+        p_valid_id_path: null,
         p_selfie_path: selfiePath,
         p_principal_amount: moneyToDecimal(form.amount),
         p_term_months: termMonthsValue(form.term),
@@ -459,12 +474,20 @@ function ClientGateway() {
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (step === 2 && (!validId || !selfie || !consent)) {
-      setError('Upload both documents and confirm the consent statement before continuing.')
+    if (step === 1 && !isValidPhilippineContactNumber(form.phone)) {
+      setError('Enter an 11-digit Philippine contact number starting with 09.')
+      return
+    }
+    if (step === 2 && (!selfie || !consent)) {
+      setError('Upload a selfie with your ID and confirm the identity consent statement before continuing.')
       return
     }
     if (step === 3 && (!termsAccepted || !form.termsSignerName.trim())) {
       setError('Accept the application terms and sign with your full name before submitting.')
+      return
+    }
+    if (step === 3 && normalizeLegalName(form.termsSignerName) !== normalizeLegalName(`${form.firstName} ${form.lastName}`)) {
+      setError('Sign using the same full name you entered in your application details.')
       return
     }
     if (step < 3) {
@@ -478,7 +501,6 @@ function ClientGateway() {
   function startAgain() {
     setStep(1)
     setForm(initialForm)
-    setValidId(null)
     setSelfie(null)
     setConsent(false)
     setTermsAccepted(false)
@@ -533,33 +555,26 @@ function ClientGateway() {
               <div className="form-grid">
                 <label className="field">First name<input required autoComplete="given-name" value={form.firstName} onChange={(event) => update('firstName', event.target.value)} placeholder="e.g. Alex" maxLength={80} /></label>
                 <label className="field">Surname<input required autoComplete="family-name" value={form.lastName} onChange={(event) => update('lastName', event.target.value)} placeholder="e.g. Santos" maxLength={80} /></label>
-                <label className="field">Contact number<input required autoComplete="tel" type="tel" value={form.phone} onChange={(event) => update('phone', event.target.value)} placeholder="+63 9XX XXX XXXX" maxLength={30} /></label>
-                <label className="field">Email address<input required autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="you@example.com" maxLength={254} /></label>
+                <label className="field">Contact number<input required autoComplete="tel-national" inputMode="numeric" type="tel" value={form.phone} onChange={(event) => { update('phone', formatPhilippineContactNumber(event.target.value)); setError('') }} placeholder="09XX XXX XXXX" maxLength={13} aria-invalid={form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone)} />{form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone) && <small className="field-error" role="alert">Enter 11 digits in 09XX XXX XXXX format.</small>}</label>
+                <label className="field">Email address<input required autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /></label>
                 <label className="field field-wide">Home address<textarea required autoComplete="street-address" rows={3} value={form.address} onChange={(event) => update('address', event.target.value)} placeholder="House number, street, city, province" maxLength={500} /></label>
               </div>
             )}
 
             {step === 2 && (
               <div className="verification-content">
-                <p className="form-intro">We use these documents only to verify your identity. Upload clear, readable files up to 10 MB each.</p>
+                <p className="form-intro">Upload one clear photo of yourself holding your government ID. The image is used only to verify your identity and must be smaller than 10 MB.</p>
                 <div className="upload-grid">
                   <label className="upload-card">
-                    <span className="upload-icon"><FileCheck2 size={20} /></span>
-                    <span className="upload-title">Valid government ID <i>Required</i></span>
-                    <span className="upload-description">{validId ? validId.name : 'JPG, PNG, WEBP, or PDF'}</span>
-                    <input required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseFile(event.target.files?.[0], 'id')} />
-                    <span className="upload-action">{validId ? 'Choose a different file' : 'Choose file'}</span>
-                  </label>
-                  <label className="upload-card">
                     <span className="upload-icon"><FileImage size={20} /></span>
-                    <span className="upload-title">Selfie with your ID <i>Required</i></span>
+                    <span className="upload-title">Selfie holding your government ID <i>Required</i></span>
                     <span className="upload-description">{selfie ? selfie.name : 'JPG, PNG, or WEBP'}</span>
-                    <input required type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => chooseFile(event.target.files?.[0], 'selfie')} />
+                    <input required type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => chooseSelfie(event.target.files?.[0])} />
                     <span className="upload-action">{selfie ? 'Choose a different file' : 'Choose file'}</span>
                   </label>
                 </div>
-                <label className="consent"><input required type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /><span>I confirm these documents belong to me and consent to their use for identity verification.</span></label>
-                <p className="privacy-note"><LockKeyhole size={14} /> Documents are stored in a private folder and can only be viewed by authorized lending staff.</p>
+                <label className="consent"><input required type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /><span>I confirm this photo shows me holding my government ID and consent to its use for identity verification.</span></label>
+                <p className="privacy-note"><LockKeyhole size={14} /> The photo is stored privately and can only be viewed by authorized lending staff.</p>
               </div>
             )}
 
@@ -581,7 +596,7 @@ function ClientGateway() {
                     <li>If approved, the rate, any fees, and final repayment schedule will be communicated separately. This application does not itself finalize a loan.</li>
                   </ul>
                   <label className="consent terms-acceptance"><input required type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I have read and agree to these application terms.</span></label>
-                  <label className="field signature-field">Type your full legal name to sign<input required autoComplete="name" value={form.termsSignerName} onChange={(event) => update('termsSignerName', event.target.value)} placeholder="Full legal name" maxLength={160} /></label>
+                  <label className="field signature-field">Type your full legal name to sign<input required autoComplete="name" value={form.termsSignerName} onChange={(event) => { update('termsSignerName', event.target.value); setError('') }} placeholder="e.g. Alex Santos" maxLength={160} />{form.termsSignerName.trim() && normalizeLegalName(form.termsSignerName) !== normalizeLegalName(`${form.firstName} ${form.lastName}`) && <small className="field-error" role="alert">Use the same full name entered in your application details.</small>}</label>
                   <p className="terms-disclosure">This acknowledgement is for application review only; it is not the final loan agreement.</p>
                 </section>
               </div>
@@ -723,7 +738,9 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     const query = search.trim().toLowerCase()
     const records = view === 'History'
       ? applications.filter(({ clients }) => clients.archived_at !== null)
-      : activeApplications
+      : view === 'Applications'
+        ? activeApplications.filter(({ clients }) => clients.status !== 'approved')
+        : activeApplications
     return records.filter(({ clients: client, id }) =>
       `${client.first_name} ${client.last_name} ${client.email} ${client.contact_number} ${id}`.toLowerCase().includes(query),
     )
@@ -972,7 +989,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
             applications={visibleApplications}
             loading={loading}
             onOpen={openDetails}
-            title={view === 'Applications' ? 'All applications' : 'Client directory'}
+            title={view === 'Applications' ? 'Applications' : 'Client directory'}
             query={search}
             onQueryChange={setSearch}
             onRefresh={() => { void loadApplications() }}
@@ -1176,7 +1193,7 @@ function ApplicationDialog({
         <header className="dialog-header"><div><p className="eyebrow">Application review</p><h2 id="dialog-title">{client.first_name} {client.last_name}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close details"><X size={19} /></button></header>
         <div className="dialog-content">
           <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span>{!isPending && application.disbursed_at && <span>Disbursed {formatDateOnly(application.disbursed_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>}{isArchived && client.archived_at && <span>Archived {new Date(client.archived_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</span>}</div>
-          <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{client.contact_number}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
+          <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{displayContactNumber(client.contact_number)}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
           <section className="detail-section">
             <h3>Notes</h3>
             <form className="client-note-form" onSubmit={submitNote}>

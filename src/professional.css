@@ -67,6 +67,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .amount-input { position: relative; }
 .amount-input > span { position: absolute; top: 14px; left: 13px; color: #7c897f; font-size: 12px; font-weight: 500; }
 .amount-input input { padding-left: 31px; }
+.field-error { color: #a4483d; font-size: 9px; font-weight: 500; line-height: 1.4; }
+.field input[aria-invalid="true"] { border-color: #d7a29b; }
 .form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 27px; }
 .form-assurance { display: flex; align-items: center; gap: 7px; color: #859087; font-size: 10px; }
 .button-primary, .button-secondary, .decline-button { min-height: 43px; border: 0; border-radius: 7px; padding: 0 16px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; text-decoration: none; font-size: 11px; font-weight: 700; transition: background .15s, transform .15s; }
@@ -79,7 +81,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .form-error { margin: 14px 0 0; color: #a4483d; font-size: 11px; line-height: 1.5; }
 .form-intro { margin: 0 0 17px; color: #7c877d; font-size: 12px; line-height: 1.7; }
 .verification-content { display: flex; flex-direction: column; }
-.upload-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+.upload-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
 .upload-card { min-height: 185px; padding: 17px 15px 14px; display: flex; flex-direction: column; align-items: flex-start; border: 1px dashed #cbd6ca; border-radius: 8px; background: #fff; cursor: pointer; }
 .upload-card:hover { border-color: #83a48b; background: #fcfdfb; }
 .upload-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; background: #edf3ec; color: var(--green); }
