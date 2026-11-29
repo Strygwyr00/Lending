@@ -1932,18 +1932,6 @@ function ApplicationDialog({
             {actionError && <p className="form-error" role="alert">{actionError}</p>}
             {schedule.length > 0 ? (
               <>
-                {hasDisbursementDate && (
-                  <div className="invoice-actions">
-                    <div className="invoice-action-copy">
-                      <span className="invoice-action-icon"><FileCheck2 size={16} /></span>
-                      <span><b>Loan invoice is ready</b><small>Approved terms and scheduled payments in a PDF.</small></span>
-                    </div>
-                    <button className="invoice-download-button" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
-                      <ArrowDownToLine size={15} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
-                    </button>
-                    {invoiceError && <p className="form-error" role="alert">{invoiceError}</p>}
-                  </div>
-                )}
                 {paymentError && <p className="form-error" role="alert">{paymentError}</p>}
                 {paymentsLoading ? <p className="documents-loading">Loading payment records…</p> : null}
                 <details className="schedule-details" open={hasDisbursementDate}>
@@ -1970,10 +1958,22 @@ function ApplicationDialog({
         </div>
         <footer className="dialog-footer">
           <button className="button-secondary" onClick={onClose}>Close</button>
-          {isArchived
-            ? <button className="restore-button" disabled={updating} onClick={onRestore}><RotateCcw size={15} />Restore applicant</button>
-            : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
-          {isPending && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={approveApplication}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
+          <div className="dialog-footer-actions">
+            <div className="dialog-footer-record-actions">
+              {isArchived
+                ? <button className="restore-button" disabled={updating} onClick={onRestore}><RotateCcw size={15} />Restore applicant</button>
+                : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
+              {hasDisbursementDate && schedule.length > 0 && (
+                <div className="footer-invoice-action">
+                  <button className="invoice-download-button" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
+                    <ArrowDownToLine size={14} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
+                  </button>
+                  {invoiceError && <p className="form-error footer-invoice-error" role="alert">{invoiceError}</p>}
+                </div>
+              )}
+            </div>
+            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={approveApplication}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
+          </div>
         </footer>
       </section>
     </div>
