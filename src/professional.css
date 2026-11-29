@@ -276,6 +276,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .archive-button { min-height: 36px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e7ddd0; border-radius: 5px; background: #fff; color: #826a4e; font-size: 9px; }
 .archive-button:hover:not(:disabled) { background: #faf7f2; border-color: #d7c6ad; }
 .archive-button:disabled { opacity: .6; cursor: wait; }
+.restore-button { min-height: 36px; padding: 0 11px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d5e4d4; border-radius: 5px; background: #f5f8f2; color: #4e7656; font-size: 9px; }
+.restore-button:hover:not(:disabled) { background: #edf4eb; border-color: #b7cfb6; }
+.restore-button:disabled { opacity: .6; cursor: wait; }
 
 @media (min-width: 1541px) { .application-wrap { border-right: 1px solid #eff1ed; border-left: 1px solid #eff1ed; } }
 @media (max-width: 1040px) {

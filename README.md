@@ -27,7 +27,7 @@ Restart Vite after changing `.env.local`. Never put a Supabase service-role key 
 
 ## Supabase setup
 
-For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql`, `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql`, `supabase/migrations/20261129140000_total_loan_interest_and_15_day_schedule.sql`, and `supabase/migrations/20261129150000_archive_applicants_and_notes.sql` in order before deploying the matching frontend. These migrations preserve submitted applications while adding signed application terms, total-term interest, the every-15-days cadence, applicant history, and timestamped notes.
+For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql`, `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql`, `supabase/migrations/20261129140000_total_loan_interest_and_15_day_schedule.sql`, `supabase/migrations/20261129150000_archive_applicants_and_notes.sql`, and `supabase/migrations/20261129151000_restore_archived_applicants.sql` in order before deploying the matching frontend. These migrations preserve submitted applications while adding signed application terms, total-term interest, the every-15-days cadence, applicant history, timestamped notes, and applicant restoration.
 
 Applicants choose a 1-week, 2-week, 1-month, or 2-month term. Weekly terms use weekly payments; monthly terms let the applicant choose payments every 15 days or monthly from the disbursement date. Every-15-days terms have fixed 30-day or 60-day maturities, producing two or four payments respectively. Applicants must accept the application terms and sign by typing their full name. This acknowledgement records consent for application review and does not state an interest rate or replace the final loan agreement. The signer, terms version, and server-side acceptance time are saved with the client record.
 
@@ -35,7 +35,7 @@ Staff enter the actual disbursement date and the total interest percentage for e
 
 The admin overview separates disbursed principal from expected repayment and projected interest. These are portfolio projections, not collections or balances: the dashboard does not currently record payments or fees.
 
-Admins can archive applicants from their application details. Archived records, identity documents, and dated notes remain available in the History view and cannot be unarchived or hard-deleted through the database. Notes are append-only and receive their timestamp and author from the database.
+Admins can archive applicants from their application details and restore them from History to the active application list. Archived records, identity documents, and dated notes remain available in History until restored; archived records cannot be hard-deleted through the database. Notes are append-only and receive their timestamp and author from the database.
 
 Create a staff account in Supabase Authentication. Then promote its profile using the account's user ID:
 

@@ -19,6 +19,7 @@ import {
   Mail,
   MapPin,
   Phone,
+  RotateCcw,
   Search,
   ShieldCheck,
   Users,
@@ -864,6 +865,31 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setUpdating(false)
   }
 
+  async function restoreClient() {
+    if (!supabase || !selected || !selected.clients.archived_at) return
+    if (!window.confirm('Restore this applicant to the active application list?')) return
+    const clientId = selected.client_id
+    const requestId = detailsRequest.current
+    setUpdating(true)
+    setActionError('')
+    const { error } = await supabase.rpc('restore_client_application', {
+      p_client_id: clientId,
+    })
+    if (error) {
+      if (requestId === detailsRequest.current) setActionError(error.message)
+    } else {
+      setApplications((current) => current.map((item) => item.client_id === clientId
+        ? { ...item, clients: { ...item.clients, archived_at: null } }
+        : item))
+      setSelected((current) => current
+        && current.client_id === clientId
+        ? { ...current, clients: { ...current.clients, archived_at: null } }
+        : current)
+      if (requestId === detailsRequest.current) setView('Applications')
+    }
+    setUpdating(false)
+  }
+
   async function signOut() {
     if (!supabase) return
     const { error } = await supabase.auth.signOut()
@@ -980,6 +1006,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         onStatusChange={(status, rate, date) => { void updateStatus(status, rate, date) }}
         onAddNote={addClientNote}
         onArchive={() => { void archiveClient() }}
+        onRestore={() => { void restoreClient() }}
       />}
     </main>
   )
@@ -1073,6 +1100,7 @@ function ApplicationDialog({
   onStatusChange,
   onAddNote,
   onArchive,
+  onRestore,
 }: {
   application: LoanRecord
   documents: DocumentLinks | null
@@ -1087,6 +1115,7 @@ function ApplicationDialog({
   onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) => void
   onAddNote: (note: string) => Promise<boolean>
   onArchive: () => void
+  onRestore: () => void
 }) {
   const { clients: client } = application
   const [interestRateInput, setInterestRateInput] = useState('')
@@ -1211,7 +1240,9 @@ function ApplicationDialog({
         </div>
         <footer className="dialog-footer">
           <button className="button-secondary" onClick={onClose}>Close</button>
-          {!isArchived && <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
+          {isArchived
+            ? <button className="restore-button" disabled={updating} onClick={onRestore}><RotateCcw size={15} />Restore applicant</button>
+            : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
           {isPending && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={approveApplication}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
         </footer>
       </section>
