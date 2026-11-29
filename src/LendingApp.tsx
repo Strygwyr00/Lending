@@ -604,6 +604,13 @@ function ApplicationTable({
   onQueryChange?: (value: string) => void
   onRefresh?: () => void
 }) {
+  const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
+
+  function openApplication(application: LoanRecord) {
+    setSelectedApplicationId(application.id)
+    onOpen(application)
+  }
+
   return (
     <section className="applications-panel">
       <div className="panel-heading">
@@ -616,17 +623,30 @@ function ApplicationTable({
       </div>
       <div className="table-scroll">
         <table className="application-table">
-          <thead><tr><th>Applicant</th><th>Loan request</th><th>Submitted</th><th>Review status</th><th></th></tr></thead>
+          <thead><tr><th>Applicant</th><th>Loan request</th><th>Submitted</th><th>Review status</th></tr></thead>
           <tbody>
-            {loading ? <tr><td className="table-message" colSpan={5}>Loading secure records…</td></tr> : applications.map((application) => {
+            {loading ? <tr><td className="table-message" colSpan={4}>Loading secure records…</td></tr> : applications.map((application) => {
               const { clients: client } = application
               return (
-                <tr key={application.id}>
+                <tr
+                  key={application.id}
+                  className={selectedApplicationId === application.id ? 'application-row is-open' : 'application-row'}
+                  tabIndex={0}
+                  aria-label={`Review application for ${client.first_name} ${client.last_name}`}
+                  aria-haspopup="dialog"
+                  aria-selected={selectedApplicationId === application.id}
+                  onClick={() => openApplication(application)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      openApplication(application)
+                    }
+                  }}
+                >
                   <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email}</small></span></span></td>
                   <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{application.term_months} {application.term_months === 1 ? 'month' : 'months'}</small></span></td>
                   <td>{new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
                   <td><span className={`status-pill ${client.status}`}>{client.status}</span></td>
-                  <td><button className="review-button" onClick={() => onOpen(application)}>Review <ChevronRight size={14} /></button></td>
                 </tr>
               )
             })}

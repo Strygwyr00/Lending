@@ -178,6 +178,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .application-table th:first-child, .application-table td:first-child { padding-left: 18px; }
 .application-table td { height: 63px; padding: 0 13px; border-bottom: 1px solid #eff1ed; color: #738077; white-space: nowrap; }
 .application-table tbody tr:last-child td { border-bottom: 0; }
+.application-table tbody tr.application-row { cursor: pointer; }
+.application-table tbody tr.application-row td { transition: background-color .15s ease, border-color .15s ease; }
+.application-table tbody tr.application-row:hover td,
+.application-table tbody tr.application-row:focus-visible td,
+.application-table tbody tr.application-row.is-open td { background: #f4f8f2; border-top: 1px solid #cfddca; border-bottom: 1px solid #cfddca; }
+.application-table tbody tr.application-row:hover td:first-child,
+.application-table tbody tr.application-row:focus-visible td:first-child,
+.application-table tbody tr.application-row.is-open td:first-child { border-left: 2px solid #6f8d69; }
+.application-table tbody tr.application-row:hover td:last-child,
+.application-table tbody tr.application-row:focus-visible td:last-child,
+.application-table tbody tr.application-row.is-open td:last-child { border-right: 1px solid #cfddca; }
+.application-table tbody tr.application-row:focus-visible { outline: none; }
 .applicant-cell { display: flex; align-items: center; gap: 9px; }
 .applicant-cell > i { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 50%; background: #eaf0e8; color: #55735a; font-size: 8px; font-style: normal; font-weight: 700; }
 .applicant-cell > span, .loan-cell { display: grid; gap: 4px; }
@@ -187,8 +199,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .status-pill.pending { background: #f6f0df; color: #987b41; }
 .status-pill.approved { background: #e8f2e7; color: #42774f; }
 .status-pill.rejected { background: #f7eae7; color: #a25b4e; }
-.review-button { min-height: 29px; padding: 0 8px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid #e4e9e1; border-radius: 5px; background: #fff; color: #4e6d55; font-size: 9px; font-weight: 600; }
-.review-button:hover { border-color: #b9cbb9; background: #f9fbf8; }
 .table-message { height: 90px !important; color: #879287 !important; text-align: center; }
 .empty-table { min-height: 170px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: #9aa49b; }
 .empty-table b { color: #617064; font-size: 11px; }
@@ -327,7 +337,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .applicant-cell > i { width: 25px; height: 25px; flex-basis: 25px; }
   .applicant-cell b, .loan-cell b { font-size: 8px; }
   .applicant-cell small, .loan-cell small { font-size: 7px; }
-  .review-button { min-height: 26px; padding: 0 5px; font-size: 8px; }
   .dialog-backdrop { padding: 10px; }
   .application-dialog { max-height: 94vh; }
   .dialog-header, .dialog-content { padding-inline: 15px; }
