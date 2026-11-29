@@ -54,7 +54,8 @@ create table if not exists public.loans (
   id text primary key,
   client_id uuid not null references public.clients(id) on delete restrict,
   principal_amount numeric(12,2) not null check (principal_amount > 0),
-  interest_rate numeric(5,2) not null default 10 check (interest_rate >= 0),
+  interest_rate numeric(5,2) not null default 0 check (interest_rate >= 0),
+  interest_basis text not null default 'monthly',
   term_months integer not null check (term_months > 0),
   term_code text,
   payment_frequency text not null default 'monthly_day',
@@ -71,11 +72,14 @@ alter table public.loans add column if not exists payment_frequency text not nul
 alter table public.loans add column if not exists payment_day smallint default 15;
 alter table public.loans add column if not exists disbursed_at date;
 alter table public.loans add column if not exists term_code text;
+alter table public.loans add column if not exists interest_basis text not null default 'monthly';
+alter table public.loans alter column interest_rate set default 0;
 
 alter table public.loans
   drop constraint if exists loans_term_code_check,
   drop constraint if exists loans_payment_frequency_check,
-  drop constraint if exists loans_payment_day_check;
+  drop constraint if exists loans_payment_day_check,
+  drop constraint if exists loans_interest_basis_check;
 
 alter table public.loans
   add constraint loans_term_code_check
@@ -83,20 +87,25 @@ alter table public.loans
       term_code is null
       or (
         term_code in ('1_week', '2_weeks', '1_month', '2_months')
-        and term_months = case when term_code = '2_months' then 2 else 1 end
+        and (
+          (term_code = '2_months' and term_months = 2)
+          or (term_code <> '2_months' and term_months = 1)
+        )
         and (
           (term_code in ('1_week', '2_weeks') and payment_frequency = 'weekly')
-          or (term_code in ('1_month', '2_months') and payment_frequency in ('fifteenth', 'monthly'))
+          or (term_code in ('1_month', '2_months') and payment_frequency in ('every_15_days', 'fifteenth', 'monthly'))
         )
       )
     ),
   add constraint loans_payment_frequency_check
-    check (payment_frequency in ('weekly', 'fifteenth', 'monthly', 'monthly_day', 'twice_monthly')),
+    check (payment_frequency in ('weekly', 'every_15_days', 'fifteenth', 'monthly', 'monthly_day', 'twice_monthly')),
   add constraint loans_payment_day_check
     check (
       (payment_frequency = 'monthly_day' and payment_day is not null and payment_day between 1 and 28)
       or (payment_frequency <> 'monthly_day' and payment_day is null)
-    );
+    ),
+  add constraint loans_interest_basis_check
+    check (interest_basis in ('monthly', 'total'));
 
 alter table public.clients
   drop constraint if exists clients_terms_acknowledgement_check;
@@ -225,7 +234,6 @@ set search_path = public, pg_temp
 as $$
 declare
   v_loan_id text;
-  v_default_interest_rate numeric(5,2);
 begin
   if p_client_id is null then
     raise exception 'Application identifier is missing.';
@@ -257,7 +265,11 @@ begin
   if p_term_code is null or p_term_code not in ('1_week', '2_weeks', '1_month', '2_months') then
     raise exception 'Choose a valid repayment period.';
   end if;
-  if p_term_months is null or p_term_months <> case when p_term_code = '2_months' then 2 else 1 end then
+  if p_term_months is null then
+    raise exception 'The repayment period is invalid.';
+  end if;
+  if (p_term_code = '2_months' and p_term_months <> 2)
+     or (p_term_code <> '2_months' and p_term_months <> 1) then
     raise exception 'The repayment period is invalid.';
   end if;
   if p_payment_frequency is null or p_payment_day is not null then
@@ -266,8 +278,8 @@ begin
   if p_term_code in ('1_week', '2_weeks') and p_payment_frequency <> 'weekly' then
     raise exception 'Weekly repayment periods require weekly payments.';
   end if;
-  if p_term_code in ('1_month', '2_months') and p_payment_frequency not in ('fifteenth', 'monthly') then
-    raise exception 'Monthly repayment periods require a 15th or monthly schedule.';
+  if p_term_code in ('1_month', '2_months') and p_payment_frequency not in ('every_15_days', 'monthly') then
+    raise exception 'Monthly repayment periods require every-15-days or monthly payments.';
   end if;
   if p_purpose is null or length(btrim(p_purpose)) = 0 or length(p_purpose) > 500 then
     raise exception 'Enter a brief loan purpose.';
@@ -277,14 +289,6 @@ begin
   end if;
   if p_terms_version is distinct from 'application-v1' then
     raise exception 'Review and accept the current application terms.';
-  end if;
-
-  select default_monthly_interest_rate
-  into v_default_interest_rate
-  from public.lending_settings
-  where id = 1;
-  if v_default_interest_rate is null then
-    raise exception 'The lending interest rate is not configured.';
   end if;
 
   insert into public.clients (
@@ -301,11 +305,11 @@ begin
 
   v_loan_id := 'LN-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
   insert into public.loans (
-    id, client_id, principal_amount, interest_rate, term_months, term_code,
+    id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code,
     payment_frequency, payment_day, purpose, status
   )
   values (
-    v_loan_id, p_client_id, p_principal_amount, v_default_interest_rate,
+    v_loan_id, p_client_id, p_principal_amount, 0, 'total',
     p_term_months, p_term_code, p_payment_frequency, null, btrim(p_purpose), 'pending'
   );
 
@@ -348,7 +352,7 @@ begin
 
   if p_client_status = 'approved' then
     if p_interest_rate is null or p_interest_rate < 0 or p_interest_rate > 999.99 then
-      raise exception 'Enter a valid monthly interest rate.';
+      raise exception 'Enter a valid total interest rate.';
     end if;
     if p_disbursed_at is null then
       raise exception 'Enter the actual loan disbursement date.';
@@ -356,6 +360,7 @@ begin
 
     update public.loans
     set interest_rate = p_interest_rate,
+        interest_basis = 'total',
         disbursed_at = p_disbursed_at,
         status = 'active',
         updated_at = now()
