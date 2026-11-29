@@ -1,0 +1,250 @@
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text not null,
+  role text not null default 'client' check (role in ('admin', 'client')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.clients (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid references public.profiles(id),
+  first_name text not null,
+  last_name text not null,
+  full_name text not null,
+  contact_number text not null,
+  email text not null,
+  address text not null,
+  valid_id_url text not null,
+  selfie_with_id_url text not null,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.clients add column if not exists first_name text not null default '';
+alter table public.clients add column if not exists last_name text not null default '';
+
+update public.clients
+set first_name = split_part(btrim(full_name), ' ', 1),
+    last_name = coalesce(
+      nullif(btrim(substr(btrim(full_name), length(split_part(btrim(full_name), ' ', 1)) + 1)), ''),
+      'Unknown'
+    )
+where first_name = '' or last_name = '';
+
+alter table public.clients alter column first_name drop default;
+alter table public.clients alter column last_name drop default;
+
+create table if not exists public.loans (
+  id text primary key,
+  client_id uuid not null references public.clients(id) on delete restrict,
+  principal_amount numeric(12,2) not null check (principal_amount > 0),
+  interest_rate numeric(5,2) not null default 10 check (interest_rate >= 0),
+  term_months integer not null check (term_months > 0),
+  purpose text,
+  status text not null default 'pending' check (status in ('pending', 'active', 'overdue', 'paid', 'defaulted')),
+  collection_date date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.payments (
+  id uuid primary key default gen_random_uuid(),
+  loan_id text not null references public.loans(id) on delete cascade,
+  amount numeric(12,2) not null check (amount > 0),
+  payment_date timestamptz not null default now(),
+  reference text,
+  recorded_by uuid references auth.users(id),
+  created_at timestamptz not null default now()
+);
+
+alter table public.profiles enable row level security;
+alter table public.clients enable row level security;
+alter table public.loans enable row level security;
+alter table public.payments enable row level security;
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+revoke all on function public.is_admin() from public;
+grant execute on function public.is_admin() to authenticated;
+
+drop policy if exists "Admins manage profiles" on public.profiles;
+drop policy if exists "Users read own profile" on public.profiles;
+drop policy if exists "Admins manage clients" on public.clients;
+drop policy if exists "Public submit client applications" on public.clients;
+drop policy if exists "Public submit loan applications" on public.loans;
+drop policy if exists "Admins manage loans" on public.loans;
+drop policy if exists "Admins manage payments" on public.payments;
+
+create policy "Admins manage profiles"
+on public.profiles for all to authenticated
+using (public.is_admin()) with check (public.is_admin());
+
+create policy "Users read own profile"
+on public.profiles for select to authenticated
+using (auth.uid() = id);
+
+create policy "Admins read clients"
+on public.clients for select to authenticated
+using (public.is_admin());
+
+create policy "Admins update clients"
+on public.clients for update to authenticated
+using (public.is_admin()) with check (public.is_admin());
+
+create policy "Admins read loans"
+on public.loans for select to authenticated
+using (public.is_admin());
+
+create policy "Admins update loans"
+on public.loans for update to authenticated
+using (public.is_admin()) with check (public.is_admin());
+
+create policy "Admins manage payments"
+on public.payments for all to authenticated
+using (public.is_admin()) with check (public.is_admin());
+
+revoke all on public.profiles, public.clients, public.loans, public.payments from anon, authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;
+grant select, update on public.clients, public.loans to authenticated;
+grant select, insert, update, delete on public.payments to authenticated;
+
+create or replace function public.submit_loan_application(
+  p_client_id uuid,
+  p_first_name text,
+  p_last_name text,
+  p_contact_number text,
+  p_email text,
+  p_address text,
+  p_valid_id_path text,
+  p_selfie_path text,
+  p_principal_amount numeric,
+  p_term_months integer,
+  p_purpose text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_loan_id text;
+begin
+  if p_client_id is null then
+    raise exception 'Application identifier is missing.';
+  end if;
+  if p_first_name is null or length(btrim(p_first_name)) = 0 or length(p_first_name) > 80 then
+    raise exception 'Enter a valid first name.';
+  end if;
+  if p_last_name is null or length(btrim(p_last_name)) = 0 or length(p_last_name) > 80 then
+    raise exception 'Enter a valid surname.';
+  end if;
+  if p_contact_number is null or length(btrim(p_contact_number)) < 7 or length(p_contact_number) > 30 then
+    raise exception 'Enter a valid contact number.';
+  end if;
+  if p_email is null or length(p_email) > 254 or position('@' in p_email) < 2 then
+    raise exception 'Enter a valid email address.';
+  end if;
+  if p_address is null or length(btrim(p_address)) = 0 or length(p_address) > 500 then
+    raise exception 'Enter a valid home address.';
+  end if;
+  if p_valid_id_path !~ ('^' || p_client_id::text || '/valid-id\.(jpg|png|webp|pdf)$') then
+    raise exception 'The ID document path is invalid.';
+  end if;
+  if p_selfie_path !~ ('^' || p_client_id::text || '/selfie\.(jpg|png|webp)$') then
+    raise exception 'The selfie document path is invalid.';
+  end if;
+  if p_principal_amount is null or p_principal_amount < 1000 or p_principal_amount > 9999999999.99 then
+    raise exception 'Enter a valid requested amount.';
+  end if;
+  if p_term_months is null or p_term_months not in (1, 3, 6, 12) then
+    raise exception 'Choose a valid repayment period.';
+  end if;
+  if p_purpose is null or length(btrim(p_purpose)) = 0 or length(p_purpose) > 500 then
+    raise exception 'Enter a brief loan purpose.';
+  end if;
+
+  insert into public.clients (
+    id, first_name, last_name, full_name, contact_number, email, address,
+    valid_id_url, selfie_with_id_url, status
+  )
+  values (
+    p_client_id, btrim(p_first_name), btrim(p_last_name),
+    btrim(p_first_name) || ' ' || btrim(p_last_name), btrim(p_contact_number),
+    lower(btrim(p_email)), btrim(p_address), p_valid_id_path, p_selfie_path, 'pending'
+  );
+
+  v_loan_id := 'LN-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.loans (
+    id, client_id, principal_amount, interest_rate, term_months, purpose, status
+  )
+  values (
+    v_loan_id, p_client_id, p_principal_amount, 10.00, p_term_months, btrim(p_purpose), 'pending'
+  );
+
+  return p_client_id;
+end;
+$$;
+
+revoke all on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text) from public;
+grant execute on function public.submit_loan_application(uuid, text, text, text, text, text, text, text, numeric, integer, text) to anon, authenticated;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  insert into public.profiles (id, full_name, role)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.email), 'client')
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'loan-documents',
+  'loan-documents',
+  false,
+  10485760,
+  array['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+)
+on conflict (id) do update
+set public = false,
+    file_size_limit = 10485760,
+    allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+drop policy if exists "Authenticated admins read documents" on storage.objects;
+drop policy if exists "Anonymous clients upload documents" on storage.objects;
+drop policy if exists "Admins read private loan documents" on storage.objects;
+drop policy if exists "Applicants upload private loan documents" on storage.objects;
+
+create policy "Admins read private loan documents"
+on storage.objects for select to authenticated
+using (bucket_id = 'loan-documents' and public.is_admin());
+
+create policy "Applicants upload private loan documents"
+on storage.objects for insert to anon, authenticated
+with check (
+  bucket_id = 'loan-documents'
+  and name ~ '^[0-9a-fA-F-]{36}/(valid-id\.(jpg|png|webp|pdf)|selfie\.(jpg|png|webp))$'
+);
+
+-- After creating the staff account in Supabase Authentication, promote its profile:
+-- update public.profiles set role = 'admin' where id = '<staff-auth-user-id>';

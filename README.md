@@ -1,11 +1,13 @@
 # Haven Lending
 
-A responsive lending management web app with a public client application gateway and a separate admin dashboard.
+A lending application and client review workspace built with React, TypeScript, Vite, and Supabase.
 
 ## Routes
 
-- `/` - Client application gateway
-- `/admin` - Admin dashboard
+- `/` — Public client application: contact information, a government ID and selfie, and loan request details.
+- `/admin` — Staff sign-in and the protected application dashboard.
+
+Applicants provide an email address for follow-up; the public form does not create applicant accounts or collect passwords.
 
 ## Local development
 
@@ -14,24 +16,28 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Copy `.env.example` to `.env.local` and add your Supabase project URL and anon key:
+Copy `.env.example` to `.env.local` and set your Supabase project URL and public anon key:
 
 ```dotenv
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-public-anon-key
 ```
 
-Restart Vite after changing `.env.local`. Never add the Supabase service-role key to this frontend project.
+Restart Vite after changing `.env.local`. Never put a Supabase service-role key in this frontend project.
 
 ## Supabase setup
 
-Run `supabase/schema.sql` in the Supabase SQL Editor. It creates profiles, client applications, loans, payments, row-level security policies, and a private `loan-documents` storage bucket.
+Run `supabase/schema.sql` in the Supabase SQL Editor. It creates the lending tables and policies, a submission function that writes each application atomically, and the private `loan-documents` bucket. Uploaded ID files and selfies have a 10 MB limit; only authorized staff can read them.
 
-Create the admin account under Supabase Authentication, copy its user ID, then run:
+Create a staff account in Supabase Authentication. Then promote its profile using the account's user ID:
 
 ```sql
-update public.profiles set role = 'admin' where id = '<admin-auth-user-id>';
+update public.profiles
+set role = 'admin'
+where id = '<staff-auth-user-id>';
 ```
+
+The public application uses only the anon key. It submits applications through the narrowly scoped database function; applicant records are not publicly readable.
 
 ## Render deployment
 
@@ -39,4 +45,4 @@ update public.profiles set role = 'admin' where id = '<admin-auth-user-id>';
 - Publish directory: `dist`
 - Environment variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
 
-Add a Render rewrite from `/*` to `/index.html` for React Router routes.
+The included `render.yaml` rewrites client routes to `/index.html`.
