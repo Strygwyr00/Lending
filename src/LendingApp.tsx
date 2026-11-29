@@ -1523,7 +1523,7 @@ function ScheduledPaymentItem({
   }
 
   return (
-    <li className="scheduled-payment-item">
+    <li className={`scheduled-payment-item ${paymentStatus.toLowerCase().replace(' ', '-')}`}>
       <div className="scheduled-payment-heading">
         <span><small>Due date</small><b>{formatDateOnly(scheduledPayment.dueDate, { day: 'numeric', month: 'short', year: 'numeric' })}</b></span>
         <span><small>Scheduled amount</small><b>{formatCents(scheduledPayment.amountCents)}</b></span>
