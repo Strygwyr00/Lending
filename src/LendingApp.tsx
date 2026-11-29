@@ -1387,15 +1387,29 @@ function PaymentHistoryTable({
       {error && <p className="admin-error payment-history-error" role="alert">{error}</p>}
       <div className="table-scroll">
         <table className="application-table payment-history-table">
-          <thead><tr><th>Borrower</th><th>Loan / payment ref</th><th>Amount paid</th><th>Paid on</th><th>Installment due</th><th>Receipt reference</th><th>Proof</th><th></th></tr></thead>
+          <thead><tr><th>Borrower</th><th>Loan / payment ref</th><th>Amount paid</th><th>Paid on</th><th>Installment due</th><th>Receipt reference</th><th>Proof</th></tr></thead>
           <tbody>
             {loading
-              ? <tr><td className="table-message" colSpan={8}>Loading payment records…</td></tr>
+              ? <tr><td className="table-message" colSpan={7}>Loading payment records…</td></tr>
               : payments.map((payment) => {
                 const application = applicationsById.get(payment.loan_id)
                 const client = application?.clients
                 return (
-                  <tr key={payment.id}>
+                  <tr
+                    key={payment.id}
+                    className={application ? 'application-row payment-history-row' : undefined}
+                    tabIndex={application ? 0 : undefined}
+                    aria-label={application ? `Open payment details for ${client.first_name} ${client.last_name}` : undefined}
+                    aria-haspopup={application ? 'dialog' : undefined}
+                    onClick={() => { if (application) onOpen(application) }}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        if (application) onOpen(application)
+                      }
+                    }}
+                  >
                     <td><span className="applicant-cell"><i>{client ? initials(client.first_name, client.last_name) : '?'}</i><span><b>{client ? `${client.first_name} ${client.last_name}` : 'Client record unavailable'}</b><small>{client?.email ?? payment.loan_id}</small></span></span></td>
                     <td><span className="loan-reference"><small>LOAN / PAYMENT REF</small><code>{payment.loan_id}</code></span></td>
                     <td><b className="payment-amount">{pesos(payment.amount)}</b></td>
@@ -1403,9 +1417,8 @@ function PaymentHistoryTable({
                     <td>{payment.scheduled_due_date ? formatDateOnly(payment.scheduled_due_date) : 'Unscheduled'}</td>
                     <td>{payment.reference || '—'}</td>
                     <td>{payment.proof_path
-                      ? <button className="payment-open-button payment-proof-link" type="button" aria-label={`View proof for ${payment.loan_id}`} onClick={() => onViewProof(payment)}>Attached</button>
+                      ? <button className="payment-open-button payment-proof-link" type="button" aria-label={`View proof for ${payment.loan_id}`} onClick={(event) => { event.stopPropagation(); onViewProof(payment) }}>Attached</button>
                       : <span className="payment-proof-status">None</span>}</td>
-                    <td><button className="payment-open-button" disabled={!application} onClick={() => application && onOpen(application)}>View loan</button></td>
                   </tr>
                 )
               })}
