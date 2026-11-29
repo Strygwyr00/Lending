@@ -1403,7 +1403,7 @@ function PaymentHistoryTable({
                     <td>{payment.scheduled_due_date ? formatDateOnly(payment.scheduled_due_date) : 'Unscheduled'}</td>
                     <td>{payment.reference || '—'}</td>
                     <td>{payment.proof_path
-                      ? <button className="payment-proof-link" type="button" aria-label={`View proof for ${payment.loan_id}`} onClick={() => onViewProof(payment)}>Attached</button>
+                      ? <button className="payment-open-button payment-proof-link" type="button" aria-label={`View proof for ${payment.loan_id}`} onClick={() => onViewProof(payment)}>Attached</button>
                       : <span className="payment-proof-status">None</span>}</td>
                     <td><button className="payment-open-button" disabled={!application} onClick={() => application && onOpen(application)}>View loan</button></td>
                   </tr>
