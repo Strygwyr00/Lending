@@ -2219,7 +2219,6 @@ function ApplicationDialog({
                 : <div><small>Mobile payout number</small><strong>Not provided</strong></div>}
               <div><small>QR image</small><strong>{client.payout_qr_path ? 'Provided' : 'Not provided'}</strong></div>
             </div>
-            {documents?.payoutQr && <a className="document-proof-link" href={documents.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View private payout QR</a>}
             {!documents && !documentError && <p className="documents-loading">Loading private payout details…</p>}
           </section>
           <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_accepted_at ? <div className="loan-summary projection-summary">{client.terms_signer_name && <div><small>Legacy typed signature</small><strong>{client.terms_signer_name}</strong></div>}{!client.terms_signer_name && <div><small>Acceptance method</small><strong>Checkbox</strong></div>}<div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms acceptance was recorded for this application.</p>}</section>
@@ -2289,6 +2288,7 @@ function ApplicationDialog({
               {isArchived
                 ? <button className="restore-button" disabled={updating} onClick={onRestore}><RotateCcw size={15} />Restore applicant</button>
                 : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
+              {documents?.payoutQr && <a className="document-proof-link payout-qr-footer-link" href={documents.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View QR</a>}
               {hasDisbursementDate && schedule.length > 0 && (
                 <div className="footer-invoice-action">
                   <button className="invoice-download-button" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>

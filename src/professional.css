@@ -351,6 +351,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .dialog-footer > div { display: flex; gap: 8px; }
 .dialog-footer > .dialog-footer-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .dialog-footer-record-actions { display: flex; align-items: center; gap: 8px; }
+.payout-qr-footer-link { min-height: 36px; margin-top: 0; box-sizing: border-box; font-size: 9px; }
 .footer-invoice-action { display: grid; gap: 4px; }
 .footer-invoice-error { max-width: 220px; margin: 0; font-size: 8px; }
 .dialog-footer .invoice-download-button { min-height: 36px; padding-inline: 10px; font-size: 8px; white-space: nowrap; }
