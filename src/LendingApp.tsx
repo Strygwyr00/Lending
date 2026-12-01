@@ -33,7 +33,7 @@ type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
 type InterestBasis = 'monthly' | 'total'
 type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
 type PayoutProvider = 'GCash' | 'Maya'
-type ScheduleVersion = 'legacy' | 'fixed-interval-v1'
+type ScheduleVersion = 'legacy' | 'fixed-interval-v1' | 'fixed-interval-v2'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'History'
 
@@ -149,7 +149,7 @@ const initialForm: FormValues = {
   address: '',
   amount: '',
   term: '',
-  paymentFrequency: 'monthly',
+  paymentFrequency: 'every_15_days',
   purpose: '',
   payoutProvider: '',
   payoutAccountNumber: '',
@@ -295,6 +295,19 @@ function createPaymentSchedule(
 ): ScheduledPayment[] {
   const start = parseDateOnly(disbursedAt)
   if (!start) return []
+  if (scheduleVersion === 'fixed-interval-v2') {
+    const isWeekly = termCode === '1_week' || termCode === '2_weeks'
+    const intervalDays = termCode === '1_week' ? 7 : termCode === '2_weeks' ? 14 : 15
+    const installmentCount = isWeekly ? 1 : termMonths * 2
+    if (installmentCount < 1) return []
+    const count = BigInt(installmentCount)
+    const baseCents = totalCents / count
+    const extraCents = totalCents % count
+    return Array.from({ length: installmentCount }, (_, index) => ({
+      dueDate: dateOnlyValue(new Date(start.getTime() + intervalDays * (index + 1) * 86400000)),
+      amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
+    }))
+  }
   if (scheduleVersion === 'fixed-interval-v1') {
     const intervalDays = termCode === '1_week' ? 7
       : termCode === '2_weeks' ? 14
@@ -375,10 +388,11 @@ function createPaymentSchedule(
 }
 
 function paymentFrequencyLabel(frequency: PaymentFrequency, paymentDay: number | null, scheduleVersion: ScheduleVersion = 'legacy') {
-  if (frequency === 'weekly') return scheduleVersion === 'fixed-interval-v1' ? 'One payment at term end' : 'Weekly'
+  if (frequency === 'weekly') return scheduleVersion === 'legacy' ? 'Weekly' : 'One payment at term end'
   if (frequency === 'every_15_days') return 'Every 15 days'
   if (frequency === 'fifteenth') return 'Every 15th of the month'
   if (frequency === 'monthly' && scheduleVersion === 'fixed-interval-v1') return 'Every 30 days'
+  if (frequency === 'monthly' && scheduleVersion === 'fixed-interval-v2') return 'Every 15 days'
   if (frequency === 'monthly') return 'Monthly from disbursement date'
   if (frequency === 'twice_monthly') return 'Twice monthly (15th & month-end)'
   if (paymentDay === null) return 'Monthly'
@@ -448,9 +462,7 @@ function ClientGateway() {
       term,
       paymentFrequency: isWeekly
         ? 'weekly'
-        : current.paymentFrequency === 'weekly'
-          ? 'monthly'
-          : current.paymentFrequency,
+        : 'every_15_days',
     }))
   }
 
@@ -700,7 +712,7 @@ function ClientGateway() {
                 <label className="field">Repayment period<select required value={form.term} onChange={(event) => { if (isRepaymentTerm(event.target.value)) selectTerm(event.target.value) }}><option value="" disabled>Select a term</option><option value="1_week">1 week</option><option value="2_weeks">2 weeks</option><option value="1_month">1 month</option><option value="2_months">2 months</option></select></label>
                 {(form.term === '1_week' || form.term === '2_weeks')
                   ? <div className="review-note"><ShieldCheck size={18} /><span>Your full repayment is due once, at the end of the {form.term === '1_week' ? '7-day' : '14-day'} loan term.</span></div>
-                  : form.term && <label className="field">Payment interval<select required value={form.paymentFrequency} onChange={(event) => update('paymentFrequency', event.target.value)}><option value="every_15_days">Every 15 days</option><option value="monthly">Every 30 days</option></select></label>}
+                  : form.term && <div className="review-note"><ShieldCheck size={18} /><span>Monthly repayments are due every 15 days.</span></div>}
                 <label className="field field-wide">Purpose of loan<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="A brief note about what the loan will help you with" maxLength={500} /></label>
                 <section className="payout-details field-wide" aria-labelledby="payout-details-title">
                   <h3 id="payout-details-title">Where should we send approved loan funds?</h3>

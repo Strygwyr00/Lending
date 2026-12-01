@@ -126,7 +126,7 @@ alter table public.loans
       or (payment_frequency <> 'monthly_day' and payment_day is null)
     ),
   add constraint loans_schedule_version_check
-    check (schedule_version in ('legacy', 'fixed-interval-v1')),
+    check (schedule_version in ('legacy', 'fixed-interval-v1', 'fixed-interval-v2')),
   add constraint loans_disbursement_proof_path_check
     check (
       disbursement_proof_path is null
@@ -486,8 +486,8 @@ begin
   if p_term_code in ('1_week', '2_weeks') and p_payment_frequency <> 'weekly' then
     raise exception 'Weekly repayment periods require weekly payments.';
   end if;
-  if p_term_code in ('1_month', '2_months') and p_payment_frequency not in ('every_15_days', 'monthly') then
-    raise exception 'Monthly repayment periods require every-15-days or monthly payments.';
+  if p_term_code in ('1_month', '2_months') and p_payment_frequency <> 'every_15_days' then
+    raise exception 'Monthly repayment periods require payments every 15 days.';
   end if;
   if p_purpose is null or length(btrim(p_purpose)) = 0 or length(p_purpose) > 500 then
     raise exception 'Enter a brief loan purpose.';
@@ -564,6 +564,10 @@ security definer
 set search_path = public, pg_temp
 as $$
 begin
+  if p_term_code in ('1_month', '2_months')
+     and p_payment_frequency is distinct from 'every_15_days' then
+    raise exception 'Monthly repayment periods require payments every 15 days.';
+  end if;
   if (p_payout_provider is null) <> (p_payout_account_number is null) then
     raise exception 'Choose a GCash/Maya provider and enter its mobile number together.';
   end if;
@@ -594,7 +598,7 @@ begin
   where id = p_client_id;
 
   update public.loans
-  set schedule_version = 'fixed-interval-v1'
+  set schedule_version = 'fixed-interval-v2'
   where client_id = p_client_id and status = 'pending';
   if not found then
     raise exception 'Could not set the requested repayment schedule.';
