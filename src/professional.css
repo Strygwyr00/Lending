@@ -141,6 +141,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .admin-nav-item.active { background: #edf3eb; color: #2d5a40; font-weight: 700; }
 .admin-nav-item.active svg { color: var(--green); }
 .admin-nav-item i { min-width: 20px; height: 20px; margin-left: auto; padding: 0 5px; display: grid; place-items: center; border-radius: 12px; background: #f4eedf; color: #957940; font-size: 9px; font-style: normal; }
+.admin-nav-item i.alert-count { background: #faece9; color: #a4483d; }
 .sidebar-bottom { margin-top: auto; }
 .staff-card { padding: 14px 4px; display: flex; align-items: center; gap: 9px; border-top: 1px solid #edf0ea; }
 .staff-avatar { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; border-radius: 50%; background: #e6eee4; color: #477153; font-size: 9px; font-weight: 700; }
@@ -160,6 +161,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .welcome-icon { width: 37px; height: 37px; flex: 0 0 37px; display: grid; place-items: center; border-radius: 10px; background: #e2ecdf; color: var(--green); }
 .welcome-strip b { color: #405447; font-size: 11px; }
 .welcome-strip p { margin: 4px 0 0; color: #829086; font-size: 9px; }
+.due-reminders { margin-bottom: 15px; padding: 15px 17px; border: 1px solid #edc8bd; border-radius: 8px; background: #fff8f4; }
+.due-reminders > header { display: flex; align-items: center; gap: 10px; }
+.due-reminder-icon { width: 32px; height: 32px; flex: 0 0 32px; display: grid; place-items: center; border-radius: 9px; background: #fae9e3; color: #a4483d; }
+.due-reminders h2 { margin: 0; color: #79453c; font-size: 11px; }
+.due-reminders header p { margin: 4px 0 0; color: #9c7166; font-size: 9px; }
+.due-reminders ul { display: grid; gap: 5px; margin: 11px 0 0; padding: 0; list-style: none; }
+.due-reminders li button { width: 100%; min-height: 43px; padding: 7px 9px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 13px; border: 1px solid #f1e0da; border-radius: 6px; background: #fff; text-align: left; }
+.due-reminders li button:hover { border-color: #dfb4a8; background: #fffdfc; }
+.due-reminders li button > span { min-width: 0; display: grid; gap: 3px; }
+.due-reminders li b { overflow: hidden; color: #514840; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.due-reminders li small { color: #9b8981; font-size: 8px; }
+.due-reminders li strong { color: #754d3b; font-size: 9px; }
+.due-reminders li i { min-width: 62px; color: #a0773a; font-size: 8px; font-style: normal; font-weight: 700; text-align: right; white-space: nowrap; }
+.due-reminders li i.overdue { color: #a4483d; }
+.due-reminder-more { display: block; margin-top: 8px; color: #9c7166; font-size: 8px; }
 .button-compact { min-height: 35px; padding: 0 12px; font-size: 9px; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 15px; }
 .metric-card { min-height: 135px; padding: 16px; position: relative; border: 1px solid #e8ebe4; border-radius: 8px; background: #fff; }
@@ -266,6 +282,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .approval-terms { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .approval-terms .field { gap: 6px; font-size: 9px; }
 .approval-terms .field input { height: 38px; }
+.approval-terms .approval-proof-field { grid-column: 1 / -1; }
+.approval-terms .approval-proof-field input { height: auto; min-height: 37px; padding: 7px; }
+.approval-proof-field > small:last-child { color: #879287; font-size: 8px; font-weight: 400; }
+.payout-details { padding: 14px; border: 1px solid #e5ebdf; border-radius: 8px; background: #fafbf8; }
+.payout-details h3 { margin: 0; color: #42584a; font-size: 11px; }
+.payout-details > p:not(.privacy-note) { margin: 5px 0 12px; color: #829086; font-size: 9px; line-height: 1.6; }
+.payout-details-grid { gap: 10px; }
+.payout-qr-upload { min-height: 130px; }
+.document-proof-link { width: fit-content; margin-top: 8px; padding: 8px 10px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid #dfe8dc; border-radius: 6px; background: #f6f9f4; color: #4c7154; font-size: 9px; font-weight: 600; text-decoration: none; }
+.document-proof-link:hover { border-color: #c8d8c8; background: #eff5ed; }
 .return-preview { margin-top: 12px; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; border: 1px solid #e5ebdf; border-radius: 7px; background: #f5f8f2; }
 .return-preview > div { display: grid; gap: 5px; }
 .return-preview small { color: #879287; font-size: 8px; }
@@ -459,6 +485,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .loan-summary { grid-template-columns: 1fr 1fr; }
   .loan-purpose { grid-column: 1 / -1; }
   .approval-terms { grid-template-columns: 1fr; }
+  .approval-terms .approval-proof-field { grid-column: auto; }
+  .payout-details-grid { grid-template-columns: 1fr; }
+  .due-reminders { padding: 12px; }
+  .due-reminders li button { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .due-reminders li i { grid-column: 2; grid-row: 2; }
+  .due-reminders li strong { grid-column: 2; grid-row: 1; }
   .return-preview { gap: 8px; }
   .return-preview strong { font-size: 12px; }
   .dialog-footer > div { gap: 5px; }

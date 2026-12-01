@@ -32,6 +32,8 @@ type ClientStatus = 'pending' | 'approved' | 'rejected'
 type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
 type InterestBasis = 'monthly' | 'total'
 type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
+type PayoutProvider = 'GCash' | 'Maya'
+type ScheduleVersion = 'legacy' | 'fixed-interval-v1'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'History'
 
@@ -47,6 +49,9 @@ type ClientRecord = {
   address: string
   valid_id_url: string | null
   selfie_with_id_url: string | null
+  payout_provider: PayoutProvider | null
+  payout_account_number: string | null
+  payout_qr_path: string | null
   terms_signer_name: string | null
   terms_version: string | null
   terms_accepted_at: string | null
@@ -72,7 +77,9 @@ type LoanRecord = {
   term_code: RepaymentTerm | null
   payment_frequency: PaymentFrequency
   payment_day: number | null
+  schedule_version: ScheduleVersion
   disbursed_at: string | null
+  disbursement_proof_path: string | null
   purpose: string | null
   status: LoanStatus
   created_at: string
@@ -89,6 +96,8 @@ type FormValues = {
   term: RepaymentTerm | ''
   paymentFrequency: PaymentFrequency
   purpose: string
+  payoutProvider: PayoutProvider | ''
+  payoutAccountNumber: string
 }
 
 type ScheduledPayment = {
@@ -108,6 +117,15 @@ type PaymentRecord = {
   created_at: string
 }
 
+type DuePaymentRecord = Pick<PaymentRecord, 'loan_id' | 'amount' | 'scheduled_due_date'>
+
+type DueReminder = {
+  application: LoanRecord
+  dueDate: string
+  remainingCents: bigint
+  daysUntilDue: number
+}
+
 type NewScheduledPayment = {
   dueDate: string
   amount: string
@@ -119,6 +137,8 @@ type NewScheduledPayment = {
 type DocumentLinks = {
   validId?: string
   selfie?: string
+  payoutQr?: string
+  disbursementProof?: string
 }
 
 const initialForm: FormValues = {
@@ -131,11 +151,14 @@ const initialForm: FormValues = {
   term: '',
   paymentFrequency: 'monthly',
   purpose: '',
+  payoutProvider: '',
+  payoutAccountNumber: '',
 }
 
 const allowedSelfieTypes = ['image/jpeg', 'image/png', 'image/webp']
 const allowedPaymentProofTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
 const maxFileSize = 10 * 1024 * 1024
+const dueSoonDays = 3
 
 function formatPhilippineContactNumber(value: string) {
   const digits = value.replace(/\D/g, '').slice(0, 11)
@@ -268,9 +291,26 @@ function createPaymentSchedule(
   termMonths: number,
   termCode: RepaymentTerm | null,
   totalCents: bigint,
+  scheduleVersion: ScheduleVersion = 'legacy',
 ): ScheduledPayment[] {
   const start = parseDateOnly(disbursedAt)
   if (!start) return []
+  if (scheduleVersion === 'fixed-interval-v1') {
+    const intervalDays = termCode === '1_week' ? 7
+      : termCode === '2_weeks' ? 14
+        : frequency === 'every_15_days' ? 15 : 30
+    const installmentCount = termCode === '1_week' || termCode === '2_weeks'
+      ? 1
+      : termMonths * (frequency === 'every_15_days' ? 2 : 1)
+    if (installmentCount < 1) return []
+    const count = BigInt(installmentCount)
+    const baseCents = totalCents / count
+    const extraCents = totalCents % count
+    return Array.from({ length: installmentCount }, (_, index) => ({
+      dueDate: dateOnlyValue(new Date(start.getTime() + intervalDays * (index + 1) * 86400000)),
+      amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
+    }))
+  }
   const termDays = termCode === '1_week'
     ? 7
     : termCode === '2_weeks'
@@ -334,10 +374,11 @@ function createPaymentSchedule(
   }))
 }
 
-function paymentFrequencyLabel(frequency: PaymentFrequency, paymentDay: number | null) {
-  if (frequency === 'weekly') return 'Weekly'
+function paymentFrequencyLabel(frequency: PaymentFrequency, paymentDay: number | null, scheduleVersion: ScheduleVersion = 'legacy') {
+  if (frequency === 'weekly') return scheduleVersion === 'fixed-interval-v1' ? 'One payment at term end' : 'Weekly'
   if (frequency === 'every_15_days') return 'Every 15 days'
   if (frequency === 'fifteenth') return 'Every 15th of the month'
+  if (frequency === 'monthly' && scheduleVersion === 'fixed-interval-v1') return 'Every 30 days'
   if (frequency === 'monthly') return 'Monthly from disbursement date'
   if (frequency === 'twice_monthly') return 'Twice monthly (15th & month-end)'
   if (paymentDay === null) return 'Monthly'
@@ -389,6 +430,7 @@ function ClientGateway() {
   const [step, setStep] = useState(1)
   const [form, setForm] = useState<FormValues>(initialForm)
   const [selfie, setSelfie] = useState<File | null>(null)
+  const [payoutQr, setPayoutQr] = useState<File | null>(null)
   const [consent, setConsent] = useState(false)
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -432,6 +474,36 @@ function ClientGateway() {
     setSelfie(file)
   }
 
+  function choosePayoutQr(file: File | undefined) {
+    setError('')
+    if (!file) {
+      setPayoutQr(null)
+      return
+    }
+    if (!allowedSelfieTypes.includes(file.type)) {
+      setPayoutQr(null)
+      setError('Choose a JPG, PNG, or WEBP GCash/Maya QR image.')
+      return
+    }
+    if (file.size > maxFileSize) {
+      setPayoutQr(null)
+      setError('The payment QR image must be smaller than 10 MB.')
+      return
+    }
+    setPayoutQr(file)
+  }
+
+  function payoutDetailsError() {
+    const hasNumber = form.payoutAccountNumber.replace(/\D/g, '').length > 0
+    if ((hasNumber || form.payoutProvider) && (!form.payoutProvider || !isValidPhilippineContactNumber(form.payoutAccountNumber))) {
+      return 'Choose GCash or Maya and enter a valid 11-digit number starting with 09.'
+    }
+    if (!payoutQr && !hasNumber) {
+      return 'Add a GCash/Maya QR image or an e-wallet provider and mobile number.'
+    }
+    return ''
+  }
+
   async function submitApplication() {
     if (!supabase) {
       setError('Applications are temporarily unavailable. Please try again later.')
@@ -439,6 +511,11 @@ function ClientGateway() {
     }
     if (!isValidPhilippineContactNumber(form.phone)) {
       setError('Enter an 11-digit Philippine contact number starting with 09.')
+      return
+    }
+    const payoutError = payoutDetailsError()
+    if (payoutError) {
+      setError(payoutError)
       return
     }
     if (!selfie || !consent || !termsAccepted || !form.term) {
@@ -455,12 +532,23 @@ function ClientGateway() {
       'image/webp': 'webp',
     }
     const selfiePath = `${clientId}/selfie.${extensionForType[selfie.type]}`
+    const payoutQrPath = payoutQr
+      ? `${clientId}/${crypto.randomUUID()}.${extensionForType[payoutQr.type]}`
+      : null
+    const uploadedPaths: Array<{ bucket: string; path: string }> = []
 
     try {
       const selfieUpload = await supabase.storage.from('loan-documents').upload(selfiePath, selfie, { upsert: false })
       if (selfieUpload.error) throw selfieUpload.error
+      uploadedPaths.push({ bucket: 'loan-documents', path: selfiePath })
 
-      const application = await supabase.rpc('submit_loan_application', {
+      if (payoutQr && payoutQrPath) {
+        const qrUpload = await supabase.storage.from('loan-payout-details').upload(payoutQrPath, payoutQr, { upsert: false })
+        if (qrUpload.error) throw qrUpload.error
+        uploadedPaths.push({ bucket: 'loan-payout-details', path: payoutQrPath })
+      }
+
+      const application = await supabase.rpc('submit_loan_application_with_payout_details', {
         p_client_id: clientId,
         p_first_name: form.firstName.trim(),
         p_last_name: form.lastName.trim(),
@@ -477,11 +565,20 @@ function ClientGateway() {
         p_purpose: form.purpose.trim(),
         p_terms_signer_name: null,
         p_terms_version: applicationTermsVersion,
+        p_payout_provider: form.payoutProvider || null,
+        p_payout_account_number: form.payoutAccountNumber.replace(/\D/g, '') || null,
+        p_payout_qr_path: payoutQrPath,
       })
       if (application.error) throw application.error
       setSubmitted(true)
     } catch (cause) {
-      setError(getErrorMessage(cause, 'Unable to submit your application. Please try again.'))
+      let message = getErrorMessage(cause, 'Unable to submit your application. Please try again.')
+      if (uploadedPaths.length > 0) {
+        const cleanupResults = await Promise.all(uploadedPaths.map(({ bucket, path }) => supabase.storage.from(bucket).remove([path])))
+        const cleanupError = cleanupResults.find((result) => result.error)?.error
+        if (cleanupError) message += ` Uploaded documents could not be fully removed: ${cleanupError.message}`
+      }
+      setError(message)
     } finally {
       setSaving(false)
     }
@@ -496,6 +593,13 @@ function ClientGateway() {
     if (step === 2 && (!selfie || !consent)) {
       setError('Upload a selfie with your ID and confirm the identity consent statement before continuing.')
       return
+    }
+    if (step === 3) {
+      const payoutError = payoutDetailsError()
+      if (payoutError) {
+        setError(payoutError)
+        return
+      }
     }
     if (step === 3 && !termsAccepted) {
       setError('Accept the application terms before submitting.')
@@ -513,6 +617,7 @@ function ClientGateway() {
     setStep(1)
     setForm(initialForm)
     setSelfie(null)
+    setPayoutQr(null)
     setConsent(false)
     setTermsAccepted(false)
     setSubmitted(false)
@@ -594,9 +699,25 @@ function ClientGateway() {
                 <label className="field">Amount requested<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
                 <label className="field">Repayment period<select required value={form.term} onChange={(event) => { if (isRepaymentTerm(event.target.value)) selectTerm(event.target.value) }}><option value="" disabled>Select a term</option><option value="1_week">1 week</option><option value="2_weeks">2 weeks</option><option value="1_month">1 month</option><option value="2_months">2 months</option></select></label>
                 {(form.term === '1_week' || form.term === '2_weeks')
-                  ? <div className="review-note"><ShieldCheck size={18} /><span>Weekly repayment periods use weekly payments.</span></div>
-                  : form.term && <label className="field">Payment frequency<select required value={form.paymentFrequency} onChange={(event) => update('paymentFrequency', event.target.value)}><option value="every_15_days">Every 15 days</option><option value="monthly">Monthly from the disbursement date</option></select></label>}
+                  ? <div className="review-note"><ShieldCheck size={18} /><span>Your full repayment is due once, at the end of the {form.term === '1_week' ? '7-day' : '14-day'} loan term.</span></div>
+                  : form.term && <label className="field">Payment interval<select required value={form.paymentFrequency} onChange={(event) => update('paymentFrequency', event.target.value)}><option value="every_15_days">Every 15 days</option><option value="monthly">Every 30 days</option></select></label>}
                 <label className="field field-wide">Purpose of loan<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="A brief note about what the loan will help you with" maxLength={500} /></label>
+                <section className="payout-details field-wide" aria-labelledby="payout-details-title">
+                  <h3 id="payout-details-title">Where should we send approved loan funds?</h3>
+                  <p>Provide a GCash/Maya QR image, or enter your e-wallet provider and mobile number. You may provide both.</p>
+                  <div className="form-grid payout-details-grid">
+                            <label className="field">E-wallet provider<select value={form.payoutProvider} onChange={(event) => update('payoutProvider', event.target.value)}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option></select></label>
+                            <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>
+                    <label className="upload-card payout-qr-upload field-wide">
+                      <span className="upload-icon"><FileImage size={20} /></span>
+                      <span className="upload-title">E-wallet QR image <i>Optional</i></span>
+                      <span className="upload-description">{payoutQr ? payoutQr.name : 'JPG, PNG, or WEBP · up to 10 MB'}</span>
+                      <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
+                      <span className="upload-action">{payoutQr ? 'Choose a different image' : 'Choose QR image'}</span>
+                    </label>
+                  </div>
+                  <p className="privacy-note"><LockKeyhole size={14} /> Your payout details and QR image are stored privately and visible only to authorized staff.</p>
+                </section>
                 <div className="review-note"><ShieldCheck size={18} /><span>Your selected schedule is a preference. Staff confirm the interest rate and actual first payment date when the loan is approved and disbursed.</span></div>
                 <section className="application-terms field-wide" aria-labelledby="application-terms-title">
                   <h3 id="application-terms-title">Application terms and conditions</h3>
@@ -668,7 +789,11 @@ function AdminSignIn({ onSignedIn, initialError = '' }: { onSignedIn: (session: 
 
 function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
   const [view, setView] = useState<AdminView>('Overview')
+  const [todayDate, setTodayDate] = useState(localDateInputValue())
   const [applications, setApplications] = useState<LoanRecord[]>([])
+  const [duePaymentRecords, setDuePaymentRecords] = useState<DuePaymentRecord[]>([])
+  const [duePaymentsLoading, setDuePaymentsLoading] = useState(false)
+  const [duePaymentsError, setDuePaymentsError] = useState('')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -692,6 +817,11 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [actionError, setActionError] = useState('')
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null)
   const detailsRequest = useRef(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setTodayDate(localDateInputValue()), 60000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -719,7 +849,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await supabase
         .from('loans')
-        .select('id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code, payment_frequency, payment_day, disbursed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, terms_signer_name, terms_version, terms_accepted_at, archived_at, status, created_at)')
+        .select('id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code, payment_frequency, payment_day, schedule_version, disbursed_at, disbursement_proof_path, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, payout_provider, payout_account_number, payout_qr_path, terms_signer_name, terms_version, terms_accepted_at, archived_at, status, created_at)')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + pageSize - 1)
@@ -735,6 +865,33 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     }
     setApplications(allApplications)
     setLoading(false)
+  }, [])
+
+  const loadDuePaymentRecords = useCallback(async () => {
+    if (!supabase) return
+    setDuePaymentsLoading(true)
+    setDuePaymentsError('')
+    const pageSize = 500
+    const allRecords: DuePaymentRecord[] = []
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from('payments')
+        .select('loan_id, amount, scheduled_due_date')
+        .not('scheduled_due_date', 'is', null)
+        .order('scheduled_due_date', { ascending: true })
+        .range(offset, offset + pageSize - 1)
+      if (error) {
+        setDuePaymentsError(error.message)
+        setDuePaymentRecords([])
+        setDuePaymentsLoading(false)
+        return
+      }
+      const page = (data ?? []) as DuePaymentRecord[]
+      allRecords.push(...page)
+      if (page.length < pageSize) break
+    }
+    setDuePaymentRecords(allRecords)
+    setDuePaymentsLoading(false)
   }, [])
 
   const loadPaymentHistory = useCallback(async () => {
@@ -786,13 +943,15 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   useEffect(() => {
     if (isAdmin !== true || !supabase) return
     void loadApplications()
+    void loadDuePaymentRecords()
     const channel = supabase
       .channel('admin-applications')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'loans' }, () => { void loadApplications() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients' }, () => { void loadApplications() })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => { void loadDuePaymentRecords() })
       .subscribe()
     return () => { void supabase?.removeChannel(channel) }
-  }, [isAdmin, loadApplications])
+  }, [isAdmin, loadApplications, loadDuePaymentRecords])
 
   useEffect(() => {
     if (isAdmin !== true || view !== 'Payments' || !supabase) return
@@ -861,12 +1020,18 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       setPaymentsLoading(false)
       return
     }
-    const [idResult, selfieResult, notesResult, paymentsResult] = await Promise.all([
+    const [idResult, selfieResult, payoutQrResult, disbursementProofResult, notesResult, paymentsResult] = await Promise.all([
       application.clients.valid_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.valid_id_url, 60)
         : Promise.resolve(null),
       application.clients.selfie_with_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.selfie_with_id_url, 60)
+        : Promise.resolve(null),
+      application.clients.payout_qr_path
+        ? supabase.storage.from('loan-payout-details').createSignedUrl(application.clients.payout_qr_path, 600)
+        : Promise.resolve(null),
+      application.disbursement_proof_path
+        ? supabase.storage.from('loan-disbursement-proofs').createSignedUrl(application.disbursement_proof_path, 600)
         : Promise.resolve(null),
       supabase
         .from('client_notes')
@@ -880,12 +1045,14 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         .order('payment_date', { ascending: false }),
     ])
     if (requestId !== detailsRequest.current) return
-    const failedResult = idResult?.error ?? selfieResult?.error
+    const failedResult = idResult?.error ?? selfieResult?.error ?? payoutQrResult?.error ?? disbursementProofResult?.error
     if (failedResult) setDocumentError(failedResult.message)
     else {
       setDocumentLinks({
         validId: idResult?.data.signedUrl,
         selfie: selfieResult?.data.signedUrl,
+        payoutQr: payoutQrResult?.data.signedUrl,
+        disbursementProof: disbursementProofResult?.data.signedUrl,
       })
     }
     if (notesResult.error) setNoteError(notesResult.error.message)
@@ -919,13 +1086,28 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setPaymentsLoading(false)
   }
 
-  async function updateStatus(status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) {
-    if (!supabase || !selected) return
+  async function updateStatus(
+    status: Exclude<ClientStatus, 'pending'>,
+    interestRate?: string,
+    disbursedAt?: string,
+    disbursementProof?: File,
+  ): Promise<boolean> {
+    if (!supabase || !selected) return false
+    const targetLoanId = selected.id
+    const targetClientId = selected.client_id
+    const requestId = detailsRequest.current
     let normalizedRate: string | null = null
+    let proofPath: string | null = null
     if (status === 'approved') {
       try {
         if (!interestRate || !disbursedAt || !parseDateOnly(disbursedAt)) {
           throw new Error('Enter a total interest rate and disbursement date.')
+        }
+        if (!disbursementProof) {
+          throw new Error('Upload proof of loan disbursement before approving this application.')
+        }
+        if (!allowedPaymentProofTypes.includes(disbursementProof.type) || disbursementProof.size > maxFileSize) {
+          throw new Error('Choose a JPG, PNG, WEBP, or PDF disbursement proof smaller than 10 MB.')
         }
         normalizedRate = moneyToDecimal(interestRate)
         if (decimalToCents(normalizedRate) > 99999n) {
@@ -933,40 +1115,86 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         }
       } catch (cause) {
         setActionError(getErrorMessage(cause, 'Check the interest rate and disbursement date.'))
-        return
+        return false
       }
     }
     setUpdating(true)
     setActionError('')
-    const { error } = await supabase.rpc('review_loan_application', {
-      p_loan_id: selected.id,
-      p_client_status: status,
-      p_interest_rate: normalizedRate,
-      p_disbursed_at: status === 'approved' ? disbursedAt ?? null : null,
-    })
-    if (error) {
-      setActionError(error.message)
-    } else {
-      setApplications((current) => current.map((item) => item.client_id === selected.client_id
+    let uploadedProof = false
+    try {
+      if (status === 'approved' && disbursementProof && normalizedRate && disbursedAt) {
+        const extensionByType: Record<string, string> = {
+          'image/jpeg': 'jpg',
+          'image/png': 'png',
+          'image/webp': 'webp',
+          'application/pdf': 'pdf',
+        }
+        proofPath = `${targetLoanId}/${crypto.randomUUID()}.${extensionByType[disbursementProof.type]}`
+        const upload = await supabase.storage.from('loan-disbursement-proofs').upload(proofPath, disbursementProof, { upsert: false })
+        if (upload.error) throw upload.error
+        uploadedProof = true
+        const approval = await supabase.rpc('approve_loan_application_with_disbursement_proof', {
+          p_loan_id: targetLoanId,
+          p_interest_rate: normalizedRate,
+          p_disbursed_at: disbursedAt,
+          p_disbursement_proof_path: proofPath,
+        })
+        if (approval.error) throw approval.error
+      } else {
+        const review = await supabase.rpc('review_loan_application', {
+          p_loan_id: targetLoanId,
+          p_client_status: status,
+          p_interest_rate: null,
+          p_disbursed_at: null,
+        })
+        if (review.error) throw review.error
+      }
+
+      setApplications((current) => current.map((item) => item.client_id === targetClientId
         ? {
           ...item,
           ...(status === 'approved' && normalizedRate && disbursedAt
-            ? { interest_rate: normalizedRate, interest_basis: 'total' as const, disbursed_at: disbursedAt, status: 'active' as const }
+            ? { interest_rate: normalizedRate, interest_basis: 'total' as const, disbursed_at: disbursedAt, disbursement_proof_path: proofPath, status: 'active' as const }
             : {}),
           clients: { ...item.clients, status },
         }
         : item))
-      setSelected((current) => current
+      setSelected((current) => current?.id === targetLoanId
         ? {
           ...current,
           ...(status === 'approved' && normalizedRate && disbursedAt
-            ? { interest_rate: normalizedRate, interest_basis: 'total' as const, disbursed_at: disbursedAt, status: 'active' as const }
+            ? { interest_rate: normalizedRate, interest_basis: 'total' as const, disbursed_at: disbursedAt, disbursement_proof_path: proofPath, status: 'active' as const }
             : {}),
           clients: { ...current.clients, status },
         }
         : current)
+      if (proofPath) {
+        try {
+          const signedProof = await supabase.storage.from('loan-disbursement-proofs').createSignedUrl(proofPath, 600)
+          if (requestId === detailsRequest.current && signedProof.error) setDocumentError(`Loan approved, but the proof link could not be opened: ${signedProof.error.message}`)
+          else if (signedProof.data?.signedUrl) {
+            if (requestId === detailsRequest.current) {
+              setDocumentLinks((current) => ({ ...(current ?? {}), disbursementProof: signedProof.data.signedUrl }))
+            }
+          }
+        } catch (cause) {
+          if (requestId === detailsRequest.current) {
+            setDocumentError(`Loan approved, but the proof link could not be opened: ${getErrorMessage(cause, 'Unknown storage error.')}`)
+          }
+        }
+      }
+      return true
+    } catch (cause) {
+      let message = getErrorMessage(cause, 'Unable to update the application status.')
+      if (uploadedProof && proofPath) {
+        const cleanup = await supabase.storage.from('loan-disbursement-proofs').remove([proofPath])
+        if (cleanup.error) message += ` The uploaded proof could not be removed: ${cleanup.error.message}`
+      }
+      if (requestId === detailsRequest.current) setActionError(message)
+      return false
+    } finally {
+      setUpdating(false)
     }
-    setUpdating(false)
   }
 
   async function addClientNote(note: string): Promise<boolean> {
@@ -1135,6 +1363,50 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     0n,
   )
   const expectedReturnCents = capitalDisbursedCents + projectedInterestCents
+  const dueReminders = useMemo(() => {
+    if (duePaymentsLoading || duePaymentsError) return []
+    const today = parseDateOnly(todayDate)
+    if (!today) return []
+    const paidByInstallment = new Map<string, bigint>()
+    for (const payment of duePaymentRecords) {
+      if (!payment.scheduled_due_date) continue
+      const key = `${payment.loan_id}:${payment.scheduled_due_date}`
+      paidByInstallment.set(key, (paidByInstallment.get(key) ?? 0n) + decimalToCents(payment.amount))
+    }
+    const result: DueReminder[] = []
+    for (const application of activeApplications) {
+      if (application.clients.status !== 'approved' || !application.disbursed_at) continue
+      const interest = calculateInterestCents(
+        application.principal_amount,
+        application.interest_rate,
+        application.term_months,
+        application.term_code,
+        application.interest_basis,
+      )
+      const total = decimalToCents(application.principal_amount) + interest
+      const schedule = createPaymentSchedule(
+        application.disbursed_at,
+        application.payment_frequency,
+        application.payment_day,
+        application.term_months,
+        application.term_code,
+        total,
+        application.schedule_version,
+      )
+      for (const scheduledPayment of schedule) {
+        const dueDate = parseDateOnly(scheduledPayment.dueDate)
+        if (!dueDate) continue
+        const daysUntilDue = Math.round((dueDate.getTime() - today.getTime()) / 86400000)
+        if (daysUntilDue > dueSoonDays) continue
+        const paid = paidByInstallment.get(`${application.id}:${scheduledPayment.dueDate}`) ?? 0n
+        const remainingCents = paid >= scheduledPayment.amountCents ? 0n : scheduledPayment.amountCents - paid
+        if (remainingCents > 0n) {
+          result.push({ application, dueDate: scheduledPayment.dueDate, remainingCents, daysUntilDue })
+        }
+      }
+    }
+    return result.sort((left, right) => left.daysUntilDue - right.daysUntilDue || left.dueDate.localeCompare(right.dueDate))
+  }, [activeApplications, duePaymentRecords, duePaymentsError, duePaymentsLoading, todayDate])
 
   if (isAdmin === null) {
     return <main className="admin-loading"><span className="loading-mark"><CircleDollarSign size={21} /></span><p>Checking staff access…</p></main>
@@ -1159,7 +1431,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
                   : item === 'Payments'
                     ? Banknote
                     : Archive
-            return <button key={item} className={view === item ? 'admin-nav-item active' : 'admin-nav-item'} onClick={() => setView(item)}><Icon size={17} /><span>{item}</span>{item === 'Applications' && pendingCount > 0 && <i>{pendingCount}</i>}</button>
+            return <button key={item} className={view === item ? 'admin-nav-item active' : 'admin-nav-item'} onClick={() => setView(item)}><Icon size={17} /><span>{item}</span>{item === 'Applications' && pendingCount > 0 && <i>{pendingCount}</i>}{item === 'Overview' && dueReminders.length > 0 && <i className="alert-count">{dueReminders.length}</i>}</button>
           })}
         </nav>
         <div className="sidebar-bottom">
@@ -1178,6 +1450,25 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
 
         {view === 'Overview' && (
           <>
+            {duePaymentsError
+              ? <p className="admin-error" role="alert">Due-date reminders could not be loaded: {duePaymentsError}<button onClick={() => { void loadDuePaymentRecords() }}>Retry</button></p>
+              : duePaymentsLoading
+                ? <p className="documents-loading">Checking upcoming due dates…</p>
+                : dueReminders.length > 0 && (
+                  <section className="due-reminders" aria-labelledby="due-reminders-title">
+                    <header><span className="due-reminder-icon"><Clock3 size={18} /></span><div><h2 id="due-reminders-title">Payment deadlines need attention</h2><p>{dueReminders.length} unpaid installment{dueReminders.length === 1 ? '' : 's'} due within {dueSoonDays} days or overdue.</p></div></header>
+                    <ul>{dueReminders.slice(0, 8).map((reminder) => (
+                      <li key={`${reminder.application.id}-${reminder.dueDate}`}>
+                        <button type="button" onClick={() => { void openDetails(reminder.application) }}>
+                          <span><b>{reminder.application.clients.full_name}</b><small>{reminder.application.id} · due {formatDateOnly(reminder.dueDate)}</small></span>
+                          <strong>{formatCents(reminder.remainingCents)}</strong>
+                          <i className={reminder.daysUntilDue < 0 ? 'overdue' : ''}>{reminder.daysUntilDue < 0 ? `${Math.abs(reminder.daysUntilDue)}d overdue` : reminder.daysUntilDue === 0 ? 'Due today' : `Due in ${reminder.daysUntilDue}d`}</i>
+                        </button>
+                      </li>
+                    ))}</ul>
+                    {dueReminders.length > 8 && <small className="due-reminder-more">Showing 8 of {dueReminders.length} outstanding due dates.</small>}
+                  </section>
+                )}
             <section className="welcome-strip">
               <div><span className="welcome-icon"><Banknote size={19} /></span><div><b>Application overview</b><p>Review new requests and keep client information in one place.</p></div></div>
               <button className="button-primary button-compact" onClick={() => setView('Applications')}>View applications <ArrowRight size={15} /></button>
@@ -1254,7 +1545,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         actionError={actionError}
         updating={updating}
         onClose={() => setSelected(null)}
-        onStatusChange={(status, rate, date) => { void updateStatus(status, rate, date) }}
+        onStatusChange={(status, rate, date, proof) => updateStatus(status, rate, date, proof)}
         onAddNote={addClientNote}
         onRecordPayment={addScheduledPayment}
         onArchive={() => { void archiveClient() }}
@@ -1325,7 +1616,7 @@ function ApplicationTable({
                   <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email}</small></span></span></td>
                   <td><span className="loan-reference"><small>LOAN / PAYMENT REF</small><code>{application.id}</code></span></td>
                   <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{termLabel(application.term_code, application.term_months)}</small></span></td>
-                  <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</td>
+                  <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day, application.schedule_version)}</td>
                   <td>{new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
                   <td><span className={`status-pill ${client.status}`}>{client.status}</span></td>
                 </tr>
@@ -1580,7 +1871,7 @@ function ApplicationDialog({
   actionError: string
   updating: boolean
   onClose: () => void
-  onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string) => void
+  onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string, disbursementProof?: File) => Promise<boolean>
   onAddNote: (note: string) => Promise<boolean>
   onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
   onArchive: () => void
@@ -1589,10 +1880,12 @@ function ApplicationDialog({
   const { clients: client } = application
   const [interestRateInput, setInterestRateInput] = useState('')
   const [disbursedAtInput, setDisbursedAtInput] = useState(localDateInputValue())
+  const [disbursementProof, setDisbursementProof] = useState<File | null>(null)
   const [approvalError, setApprovalError] = useState('')
   const [invoiceError, setInvoiceError] = useState('')
   const [generatingInvoice, setGeneratingInvoice] = useState(false)
   const [noteDraft, setNoteDraft] = useState('')
+  const disbursementProofInput = useRef<HTMLInputElement>(null)
   const isArchived = client.archived_at !== null
   const isPending = client.status === 'pending' && !isArchived
   const hasDisbursementDate = client.status === 'approved' && application.disbursed_at !== null
@@ -1608,12 +1901,13 @@ function ApplicationDialog({
     ? null
     : decimalToCents(application.principal_amount) + interestCents
   const schedule = totalReturnCents !== null && parseDateOnly(scheduleStart)
-    ? createPaymentSchedule(scheduleStart, application.payment_frequency, application.payment_day, application.term_months, application.term_code, totalReturnCents)
+    ? createPaymentSchedule(scheduleStart, application.payment_frequency, application.payment_day, application.term_months, application.term_code, totalReturnCents, application.schedule_version)
     : []
 
   useEffect(() => {
     setInterestRateInput('')
     setDisbursedAtInput(application.disbursed_at ?? localDateInputValue())
+    setDisbursementProof(null)
     setApprovalError('')
     setInvoiceError('')
     setNoteDraft('')
@@ -1703,7 +1997,7 @@ function ApplicationDialog({
         ['PRINCIPAL', php(decimalToCents(application.principal_amount))],
         ['TOTAL INTEREST', `${rateLabel(application.interest_rate)} · ${php(interestCents ?? 0n)}`],
         ['TOTAL TO REPAY', php(totalReturnCents)],
-        ['PAYMENT TERMS', `${termLabel(application.term_code, application.term_months)} · ${paymentFrequencyLabel(application.payment_frequency, application.payment_day)}`],
+        ['PAYMENT TERMS', `${termLabel(application.term_code, application.term_months)} · ${paymentFrequencyLabel(application.payment_frequency, application.payment_day, application.schedule_version)}`],
       ]
       summaries.forEach(([label, value], index) => {
         const column = index % 2
@@ -1839,7 +2133,21 @@ function ApplicationDialog({
     }
   }
 
-  function approveApplication() {
+  function chooseDisbursementProof(file: File | undefined) {
+    setApprovalError('')
+    if (!file) {
+      setDisbursementProof(null)
+      return
+    }
+    if (!allowedPaymentProofTypes.includes(file.type) || file.size > maxFileSize) {
+      setDisbursementProof(null)
+      setApprovalError('Choose a JPG, PNG, WEBP, or PDF proof smaller than 10 MB.')
+      return
+    }
+    setDisbursementProof(file)
+  }
+
+  async function approveApplication() {
     setApprovalError('')
     try {
       const normalizedRate = moneyToDecimal(interestRateInput)
@@ -1849,7 +2157,14 @@ function ApplicationDialog({
       if (!parseDateOnly(disbursedAtInput)) {
         throw new Error('Enter a valid disbursement date.')
       }
-      onStatusChange('approved', normalizedRate, disbursedAtInput)
+      if (!disbursementProof) {
+        throw new Error('Upload proof of loan disbursement before approving this application.')
+      }
+      const approved = await onStatusChange('approved', normalizedRate, disbursedAtInput, disbursementProof)
+      if (approved) {
+        setDisbursementProof(null)
+        if (disbursementProofInput.current) disbursementProofInput.current.value = ''
+      }
     } catch (cause) {
       setApprovalError(getErrorMessage(cause, 'Check the interest rate and disbursement date.'))
     }
@@ -1883,7 +2198,18 @@ function ApplicationDialog({
               </ol>
             ) : <p className="documents-loading">No notes yet.</p>}
           </section>
-          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Loan / payment reference</small><strong className="loan-reference-value">{application.id}</strong></div><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div><p className="calculation-note">Give the payment reference above when making a payment so it can be matched to this loan.</p></section>
+          <section className="detail-section"><h3>Loan request</h3><div className="loan-summary"><div><small>Loan / payment reference</small><strong className="loan-reference-value">{application.id}</strong></div><div><small>Principal</small><strong>{pesos(application.principal_amount)}</strong></div><div><small>Term</small><strong>{termLabel(application.term_code, application.term_months)}</strong></div><div><small>Preferred schedule</small><strong>{paymentFrequencyLabel(application.payment_frequency, application.payment_day, application.schedule_version)}</strong></div><div className="loan-purpose"><small>Purpose</small><p>{application.purpose || 'Not provided'}</p></div></div><p className="calculation-note">Give the payment reference above when making a payment so it can be matched to this loan.</p></section>
+          <section className="detail-section">
+            <h3>Loan payout details</h3>
+            <div className="loan-summary projection-summary">
+              {client.payout_provider && client.payout_account_number
+                ? <div><small>{client.payout_provider} mobile number</small><strong>{displayContactNumber(client.payout_account_number)}</strong></div>
+                : <div><small>Mobile payout number</small><strong>Not provided</strong></div>}
+              <div><small>QR image</small><strong>{client.payout_qr_path ? 'Provided' : 'Not provided'}</strong></div>
+            </div>
+            {documents?.payoutQr && <a className="document-proof-link" href={documents.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View private payout QR</a>}
+            {!documents && !documentError && <p className="documents-loading">Loading private payout details…</p>}
+          </section>
           <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_accepted_at ? <div className="loan-summary projection-summary">{client.terms_signer_name && <div><small>Legacy typed signature</small><strong>{client.terms_signer_name}</strong></div>}{!client.terms_signer_name && <div><small>Acceptance method</small><strong>Checkbox</strong></div>}<div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms acceptance was recorded for this application.</p>}</section>
           <section className="detail-section">
             <h3>{isPending ? 'Approval terms and projected return' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
@@ -1891,6 +2217,7 @@ function ApplicationDialog({
               <div className="approval-terms">
                 <label className="field">Total interest for this loan (%)<input required type="number" min="0" max="999.99" step="0.01" value={interestRateInput} onChange={(event) => { setInterestRateInput(event.target.value); setApprovalError('') }} /></label>
                 <label className="field">Actual disbursement date<input required type="date" value={disbursedAtInput} onChange={(event) => { setDisbursedAtInput(event.target.value); setApprovalError('') }} /></label>
+                <label className="field approval-proof-field">Proof of disbursement (JPG, PNG, WEBP, PDF)<input ref={disbursementProofInput} required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseDisbursementProof(event.target.files?.[0])} />{disbursementProof && <small className="payment-proof-name">{disbursementProof.name}</small>}<small>This private receipt is required to approve and record the funds sent.</small></label>
               </div>
             ) : hasDisbursementDate ? (
               <div className="loan-summary projection-summary">
@@ -1920,7 +2247,7 @@ function ApplicationDialog({
                 {paymentError && <p className="form-error" role="alert">{paymentError}</p>}
                 {paymentsLoading ? <p className="documents-loading">Loading payment records…</p> : null}
                 <details className="schedule-details" open={hasDisbursementDate}>
-                <summary>{schedule.length} equal scheduled payments · {paymentFrequencyLabel(application.payment_frequency, application.payment_day)}</summary>
+                <summary>{schedule.length} scheduled payment{schedule.length === 1 ? '' : 's'} · {paymentFrequencyLabel(application.payment_frequency, application.payment_day, application.schedule_version)}</summary>
                   <ol>{schedule.map((payment) => <ScheduledPaymentItem
                     key={payment.dueDate}
                     scheduledPayment={payment}
@@ -1939,6 +2266,8 @@ function ApplicationDialog({
               {documents.selfie ? <a href={documents.selfie} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Selfie with ID</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a> : <p className="documents-loading">No selfie saved for this application.</p>}
             </>}
             {!documents && (documentError ? <p className="document-error" role="alert">{documentError}</p> : <p className="documents-loading">Loading private documents…</p>)}
+            {documents?.disbursementProof && <a href={documents.disbursementProof} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Proof of loan disbursement</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
+            {hasDisbursementDate && !application.disbursement_proof_path && <p className="documents-loading">No disbursement proof was saved for this loan.</p>}
           </div></section>
         </div>
         <footer className="dialog-footer">
@@ -1957,7 +2286,7 @@ function ApplicationDialog({
                 </div>
               )}
             </div>
-            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => onStatusChange('rejected')}>Decline</button><button className="button-primary" disabled={updating} onClick={approveApplication}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
+            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !disbursementProof} onClick={() => { void approveApplication() }}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
           </div>
         </footer>
       </section>
