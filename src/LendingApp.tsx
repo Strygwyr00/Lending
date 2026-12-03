@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
-import { supabase } from './lib/supabase'
+import { clientPortalSupabase, supabase } from './lib/supabase'
 
 type ClientStatus = 'pending' | 'approved' | 'rejected'
 type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
@@ -45,7 +45,7 @@ type ClientRecord = {
   last_name: string
   full_name: string
   contact_number: string
-  email: string
+  email: string | null
   address: string
   valid_id_url: string | null
   selfie_with_id_url: string | null
@@ -126,6 +126,31 @@ type DueReminder = {
   daysUntilDue: number
 }
 
+type ClientPortalPayment = {
+  amount: string
+  payment_date: string
+  scheduled_due_date: string | null
+  reference: string | null
+}
+
+type ClientPortalLoan = {
+  loan_id: string
+  client_name: string
+  application_status: ClientStatus
+  loan_status: LoanStatus
+  principal_amount: string
+  interest_rate: string
+  interest_basis: InterestBasis
+  term_months: number
+  term_code: RepaymentTerm | null
+  payment_frequency: PaymentFrequency
+  payment_day: number | null
+  schedule_version: ScheduleVersion
+  disbursed_at: string | null
+  created_at: string
+  payments: ClientPortalPayment[]
+}
+
 type NewScheduledPayment = {
   dueDate: string
   amount: string
@@ -173,6 +198,130 @@ function isValidPhilippineContactNumber(value: string) {
 
 function displayContactNumber(value: string) {
   return isValidPhilippineContactNumber(value) ? formatPhilippineContactNumber(value) : value
+}
+
+function parseClientPortalLoans(value: unknown): ClientPortalLoan[] {
+  if (!Array.isArray(value)) throw new Error('The loan status response was invalid. Please try again.')
+  return value.map((entry) => {
+    if (typeof entry !== 'object' || entry === null) {
+      throw new Error('The loan status response was invalid. Please try again.')
+    }
+    const loan = entry as Record<string, unknown>
+    const loanId = loan.loan_id
+    const clientName = loan.client_name
+    const applicationStatus = loan.application_status
+    const loanStatus = loan.loan_status
+    const principalAmount = loan.principal_amount
+    const interestRate = loan.interest_rate
+    const interestBasis = loan.interest_basis
+    const termMonths = loan.term_months
+    const termCode = loan.term_code
+    const paymentFrequency = loan.payment_frequency
+    const paymentDay = loan.payment_day
+    const scheduleVersion = loan.schedule_version
+    const disbursedAt = loan.disbursed_at
+    const createdAt = loan.created_at
+    const paymentRecords = loan.payments
+    const isClientStatus = (status: unknown): status is ClientStatus =>
+      status === 'pending' || status === 'approved' || status === 'rejected'
+    const isLoanStatus = (status: unknown): status is LoanStatus =>
+      status === 'pending' || status === 'active' || status === 'overdue' || status === 'paid' || status === 'defaulted'
+    const isInterestBasis = (basis: unknown): basis is InterestBasis => basis === 'monthly' || basis === 'total'
+    const isPaymentFrequency = (frequency: unknown): frequency is PaymentFrequency =>
+      frequency === 'weekly'
+      || frequency === 'every_15_days'
+      || frequency === 'fifteenth'
+      || frequency === 'monthly'
+      || frequency === 'monthly_day'
+      || frequency === 'twice_monthly'
+    const isScheduleVersion = (version: unknown): version is ScheduleVersion =>
+      version === 'legacy' || version === 'fixed-interval-v1' || version === 'fixed-interval-v2'
+    const validatedTermCode = termCode === null
+      ? null
+      : typeof termCode === 'string' && isRepaymentTerm(termCode)
+        ? termCode
+        : undefined
+    const validatedPaymentDay = paymentDay === null
+      ? null
+      : typeof paymentDay === 'number'
+        ? paymentDay
+        : undefined
+    const validatedDisbursedAt = typeof disbursedAt === 'string'
+      ? disbursedAt
+      : disbursedAt === null
+        ? null
+        : undefined
+    const validatedPaymentFrequency = isPaymentFrequency(paymentFrequency) ? paymentFrequency : undefined
+    const validatedScheduleVersion = isScheduleVersion(scheduleVersion) ? scheduleVersion : undefined
+    if (
+      typeof loanId !== 'string'
+      || typeof clientName !== 'string'
+      || !isClientStatus(applicationStatus)
+      || !isLoanStatus(loanStatus)
+      || typeof principalAmount !== 'string'
+      || typeof interestRate !== 'string'
+      || !isInterestBasis(interestBasis)
+      || typeof termMonths !== 'number'
+      || validatedTermCode === undefined
+      || validatedPaymentFrequency === undefined
+      || validatedPaymentDay === undefined
+      || validatedScheduleVersion === undefined
+      || validatedDisbursedAt === undefined
+      || typeof createdAt !== 'string'
+      || !Array.isArray(paymentRecords)
+    ) {
+      throw new Error('The loan status response was invalid. Please try again.')
+    }
+    const payments = paymentRecords.map((payment): ClientPortalPayment => {
+      if (typeof payment !== 'object' || payment === null) {
+        throw new Error('The loan status response was invalid. Please try again.')
+      }
+      const record = payment as Record<string, unknown>
+      const amount = typeof record.amount === 'string' ? record.amount : undefined
+      const paymentDate = typeof record.payment_date === 'string' ? record.payment_date : undefined
+      const scheduledDueDate = typeof record.scheduled_due_date === 'string'
+        ? record.scheduled_due_date
+        : record.scheduled_due_date === null
+          ? null
+          : undefined
+      const reference = typeof record.reference === 'string'
+        ? record.reference
+        : record.reference === null
+          ? null
+          : undefined
+      if (
+        amount === undefined
+        || paymentDate === undefined
+        || scheduledDueDate === undefined
+        || reference === undefined
+      ) {
+        throw new Error('The loan status response was invalid. Please try again.')
+      }
+      return {
+        amount,
+        payment_date: paymentDate,
+        scheduled_due_date: scheduledDueDate,
+        reference,
+      }
+    })
+    return {
+      loan_id: loanId,
+      client_name: clientName,
+      application_status: applicationStatus,
+      loan_status: loanStatus,
+      principal_amount: principalAmount,
+      interest_rate: interestRate,
+      interest_basis: interestBasis,
+      term_months: termMonths,
+      term_code: validatedTermCode,
+      payment_frequency: validatedPaymentFrequency,
+      payment_day: validatedPaymentDay,
+      schedule_version: validatedScheduleVersion,
+      disbursed_at: validatedDisbursedAt,
+      created_at: createdAt,
+      payments,
+    }
+  })
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -525,6 +674,10 @@ function ClientGateway() {
       setError('Enter an 11-digit Philippine contact number starting with 09.')
       return
     }
+    if (form.email.trim() && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()) || form.email.trim().length > 254)) {
+      setError('Enter a valid email address or leave it blank.')
+      return
+    }
     const payoutError = payoutDetailsError()
     if (payoutError) {
       setError(payoutError)
@@ -565,7 +718,7 @@ function ClientGateway() {
         p_first_name: form.firstName.trim(),
         p_last_name: form.lastName.trim(),
         p_contact_number: form.phone.replace(/\D/g, ''),
-        p_email: form.email.trim(),
+        p_email: form.email.trim() || null,
         p_address: form.address.trim(),
         p_valid_id_path: null,
         p_selfie_path: selfiePath,
@@ -639,12 +792,13 @@ function ClientGateway() {
   if (submitted) {
     return (
       <main className="client-shell">
-        <header className="client-header"><Brand /><span className="secure-label"><LockKeyhole size={14} /> Secure application</span></header>
+        <header className="client-header"><Brand /><div className="client-header-actions"><Link className="client-header-link" to="/client"><Search size={15} />Check loan status</Link><span className="secure-label"><LockKeyhole size={14} /> Secure application</span></div></header>
         <section className="confirmation">
           <span className="confirmation-icon"><CheckCircle2 size={32} /></span>
           <p className="eyebrow">Application received</p>
           <h1>Thank you, {form.firstName}.</h1>
-          <p>Your application is with our lending team. We’ll contact you at <strong>{form.email}</strong> or <strong>{form.phone}</strong> after review.</p>
+          <p>Your application is with our lending team. We’ll contact you at <strong>{form.phone}</strong>{form.email.trim() ? <> or <strong>{form.email}</strong></> : null} after review. You can also check your status online after verifying your contact.</p>
+          <Link className="button-primary" to="/client">Check loan status <ArrowRight size={16} /></Link>
           <div className="confirmation-note"><Clock3 size={17} /><span>Most applications receive an update within one business day.</span></div>
           <button className="text-button" onClick={startAgain}>Start a new application <ChevronRight size={15} /></button>
         </section>
@@ -655,7 +809,7 @@ function ClientGateway() {
 
   return (
     <main className="client-shell">
-      <header className="client-header"><Brand /><span className="secure-label"><LockKeyhole size={14} /> Secure application</span></header>
+      <header className="client-header"><Brand /><div className="client-header-actions"><Link className="client-header-link" to="/client"><Search size={15} />Check loan status</Link><span className="secure-label"><LockKeyhole size={14} /> Secure application</span></div></header>
       <section className="application-wrap">
         <aside className="application-intro">
           <div className="intro-content">
@@ -684,7 +838,7 @@ function ClientGateway() {
                 <label className="field">First name<input required autoComplete="given-name" value={form.firstName} onChange={(event) => update('firstName', event.target.value)} placeholder="e.g. Alex" maxLength={80} /></label>
                 <label className="field">Surname<input required autoComplete="family-name" value={form.lastName} onChange={(event) => update('lastName', event.target.value)} placeholder="e.g. Santos" maxLength={80} /></label>
                 <label className="field">Contact number<input required autoComplete="tel-national" inputMode="numeric" type="tel" value={form.phone} onChange={(event) => { update('phone', formatPhilippineContactNumber(event.target.value)); setError('') }} placeholder="09XX XXX XXXX" maxLength={13} aria-invalid={form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone)} />{form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone) && <small className="field-error" role="alert">Enter 11 digits in 09XX XXX XXXX format.</small>}</label>
-                <label className="field">Email address<input required autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /></label>
+                <label className="field">Email address (optional)<input autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /><small className="field-hint">You can use your mobile number to check your application status if you do not have email.</small></label>
                 <label className="field field-wide">Home address<textarea required autoComplete="street-address" rows={3} value={form.address} onChange={(event) => update('address', event.target.value)} placeholder="House number, street, city, province" maxLength={500} /></label>
               </div>
             )}
@@ -751,6 +905,279 @@ function ClientGateway() {
               <button className="button-primary" type="submit" disabled={saving}>{saving ? 'Submitting…' : step === 3 ? 'Submit application' : 'Continue'}{!saving && <ArrowRight size={16} />}</button>
             </div>
           </form>
+        </section>
+      </section>
+      <footer className="client-footer"><span>© {new Date().getFullYear()} E-Loan</span><Link to="/admin">Staff sign in <ChevronRight size={14} /></Link></footer>
+    </main>
+  )
+}
+
+function ClientLoanStatusCard({ loan }: { loan: ClientPortalLoan }) {
+  const principalCents = decimalToCents(loan.principal_amount)
+  const interestCents = calculateInterestCents(
+    loan.principal_amount,
+    loan.interest_rate,
+    loan.term_months,
+    loan.term_code,
+    loan.interest_basis,
+  )
+  const totalCents = principalCents + interestCents
+  const schedule = loan.disbursed_at
+    ? createPaymentSchedule(
+      loan.disbursed_at,
+      loan.payment_frequency,
+      loan.payment_day,
+      loan.term_months,
+      loan.term_code,
+      totalCents,
+      loan.schedule_version,
+    )
+    : []
+  const paidByDueDate = new Map<string, bigint>()
+  for (const payment of loan.payments) {
+    if (!payment.scheduled_due_date) continue
+    paidByDueDate.set(
+      payment.scheduled_due_date,
+      (paidByDueDate.get(payment.scheduled_due_date) ?? 0n) + decimalToCents(payment.amount),
+    )
+  }
+  const remainingTotal = schedule.reduce((sum, installment) => {
+    const paid = paidByDueDate.get(installment.dueDate) ?? 0n
+    return sum + (paid >= installment.amountCents ? 0n : installment.amountCents - paid)
+  }, 0n)
+  const today = localDateInputValue()
+
+  return (
+    <article className="client-loan-card">
+      <header className="client-loan-heading">
+        <div><p className="eyebrow">Loan reference</p><h2>{loan.loan_id}</h2></div>
+        <span className={`status-pill ${loan.application_status}`}>{loan.application_status === 'approved' ? loan.loan_status : loan.application_status}</span>
+      </header>
+      <p className="client-loan-greeting">Hello, {loan.client_name}</p>
+      <div className="client-loan-summary">
+        <div><small>Application status</small><strong>{loan.application_status}</strong></div>
+        <div><small>Amount requested</small><strong>{formatCents(principalCents)}</strong></div>
+        {loan.application_status === 'approved' && (
+          <>
+            <div><small>Approved interest</small><strong>{rateLabel(loan.interest_rate)}</strong></div>
+            <div><small>Payment schedule</small><strong>{paymentFrequencyLabel(loan.payment_frequency, loan.payment_day, loan.schedule_version)}</strong></div>
+            {loan.disbursed_at && <div><small>Expected total repayment</small><strong>{formatCents(totalCents)}</strong></div>}
+            {loan.disbursed_at && <div><small>Remaining scheduled balance</small><strong>{formatCents(remainingTotal)}</strong></div>}
+          </>
+        )}
+      </div>
+      {loan.application_status === 'pending' && <p className="client-loan-note">Your application is being reviewed. We will contact you using the details you provided.</p>}
+      {loan.application_status === 'rejected' && <p className="client-loan-note">Your application was not approved. Contact our lending team if you have questions.</p>}
+      {loan.application_status === 'approved' && !loan.disbursed_at && <p className="client-loan-note">Your loan is approved. The repayment schedule will appear here after disbursement is recorded.</p>}
+      {schedule.length > 0 && (
+        <section className="client-schedule">
+          <h3>Scheduled payments</h3>
+          <ol>
+            {schedule.map((installment) => {
+              const recorded = paidByDueDate.get(installment.dueDate) ?? 0n
+              const paid = recorded >= installment.amountCents ? installment.amountCents : recorded
+              const remaining = installment.amountCents - paid
+              const status = remaining === 0n
+                ? 'Paid'
+                : installment.dueDate < today
+                  ? 'Overdue'
+                  : installment.dueDate === today
+                    ? 'Due today'
+                    : 'Upcoming'
+              const statusClass = status === 'Paid' ? 'paid' : status === 'Overdue' ? 'overdue' : status === 'Due today' ? 'due-soon' : ''
+              return (
+                <li key={installment.dueDate}>
+                  <div><b>{formatDateOnly(installment.dueDate)}</b><span className={`client-installment-status ${statusClass}`}>{status}</span></div>
+                  <strong>{formatCents(installment.amountCents)}</strong>
+                  <small>{remaining === 0n ? 'Payment recorded' : `${formatCents(remaining)} remaining`}</small>
+                </li>
+              )
+            })}
+          </ol>
+        </section>
+      )}
+      {loan.payments.length > 0 && (
+        <details className="client-payment-history">
+          <summary>Payment history ({loan.payments.length})</summary>
+          <ul>
+            {loan.payments.map((payment, index) => (
+              <li key={`${payment.payment_date}-${index}`}>
+                <span>{formatDateOnly(payment.scheduled_due_date ?? payment.payment_date.slice(0, 10))}</span>
+                <strong>{formatCents(decimalToCents(payment.amount))}</strong>
+                {payment.reference && <small>Ref: {payment.reference}</small>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="client-loan-submitted">Submitted {new Date(loan.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+    </article>
+  )
+}
+
+function ClientStatusPortal() {
+  const [contact, setContact] = useState('')
+  const [recipient, setRecipient] = useState('')
+  const [channel, setChannel] = useState<'email' | 'phone' | null>(null)
+  const [code, setCode] = useState('')
+  const [loans, setLoans] = useState<ClientPortalLoan[]>([])
+  const [lookupComplete, setLookupComplete] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [resendAt, setResendAt] = useState(0)
+  const [now, setNow] = useState(Date.now())
+  const resendSeconds = Math.max(0, Math.ceil((resendAt - now) / 1000))
+
+  useEffect(() => {
+    if (resendSeconds === 0) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [resendSeconds])
+
+  async function sendCode() {
+    if (!clientPortalSupabase) {
+      setError('Loan status is unavailable because this site is not connected to Supabase.')
+      return
+    }
+    const normalized = contact.trim()
+    const email = normalized.toLowerCase()
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    const phoneDigits = normalized.replace(/\D/g, '')
+    const validPhone = isValidPhilippineContactNumber(phoneDigits)
+    if (!isEmail && !validPhone) {
+      setError('Enter the email address or Philippine mobile number used in your application.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const request = isEmail
+        ? await clientPortalSupabase.auth.signInWithOtp({
+          email,
+          options: { shouldCreateUser: true },
+        })
+        : await clientPortalSupabase.auth.signInWithOtp({
+          phone: `+63${phoneDigits.slice(1)}`,
+          options: { shouldCreateUser: true },
+        })
+      if (request.error) throw request.error
+      setChannel(isEmail ? 'email' : 'phone')
+      setRecipient(isEmail ? email : `+63${phoneDigits.slice(1)}`)
+      setCode('')
+      setResendAt(Date.now() + 30000)
+      setNow(Date.now())
+      setNotice('If this contact matches an application, a verification code has been sent.')
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Could not send a verification code. Check your contact details and try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function verifyCode(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!clientPortalSupabase || !channel || !recipient) return
+    const token = code.replace(/\s/g, '')
+    if (!/^\d{6}$/.test(token)) {
+      setError('Enter the 6-digit verification code.')
+      return
+    }
+
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const verification = channel === 'email'
+        ? await clientPortalSupabase.auth.verifyOtp({ email: recipient, token, type: 'email' })
+        : await clientPortalSupabase.auth.verifyOtp({ phone: recipient, token, type: 'sms' })
+      if (verification.error) throw verification.error
+
+      const result = await clientPortalSupabase.rpc('get_client_loan_status')
+      const signOut = await clientPortalSupabase.auth.signOut({ scope: 'local' })
+      if (result.error) throw result.error
+      if (signOut.error) throw signOut.error
+
+      setLoans(parseClientPortalLoans(result.data))
+      setLookupComplete(true)
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Could not verify your contact or load your loan status. Try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function startOver() {
+    setChannel(null)
+    setRecipient('')
+    setCode('')
+    setContact('')
+    setLoans([])
+    setLookupComplete(false)
+    setNotice('')
+    setError('')
+    setResendAt(0)
+  }
+
+  const maskedRecipient = channel === 'email'
+    ? `${recipient.slice(0, 2)}***@${recipient.split('@')[1] ?? ''}`
+    : `ending in ${recipient.slice(-4)}`
+
+  return (
+    <main className="client-shell status-portal-shell">
+      <header className="client-header">
+        <Brand />
+        <Link className="client-header-link" to="/"><ArrowLeft size={15} />Back to application</Link>
+      </header>
+      <section className="client-portal-content">
+        <section className="client-portal-card">
+          <span className="auth-icon"><ShieldCheck size={20} /></span>
+          <p className="eyebrow">Borrower portal</p>
+          <h1>Check your loan status.</h1>
+          {!lookupComplete && !channel && (
+            <>
+              <p className="auth-description">Enter the email address or Philippine mobile number on your application. We will send a one-time verification code before showing your loan details.</p>
+              <form className="client-portal-form" onSubmit={(event) => { event.preventDefault(); void sendCode() }}>
+                <label className="field">Email or mobile number
+                  <input required type="text" autoComplete="off" inputMode={contact.includes('@') ? 'email' : 'tel'} value={contact} onChange={(event) => { setContact(event.target.value); setError('') }} placeholder="Email or 09XX XXX XXXX" maxLength={254} />
+                </label>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <button className="button-primary auth-submit" type="submit" disabled={busy}>{busy ? 'Sending code…' : 'Send verification code'}<ArrowRight size={16} /></button>
+              </form>
+            </>
+          )}
+          {!lookupComplete && channel && (
+            <>
+              <p className="auth-description">Enter the 6-digit code sent to {maskedRecipient}.</p>
+              <form className="client-portal-form" onSubmit={(event) => { void verifyCode(event) }}>
+                <label className="field">Verification code
+                  <input required type="text" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => { setCode(event.target.value.replace(/\D/g, '').slice(0, 6)); setError('') }} placeholder="000000" maxLength={6} pattern="[0-9]{6}" />
+                </label>
+                {notice && <p className="client-portal-notice" role="status">{notice}</p>}
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <button className="button-primary auth-submit" type="submit" disabled={busy}>{busy ? 'Checking…' : 'View loan status'}<ArrowRight size={16} /></button>
+              </form>
+              <div className="client-portal-actions">
+                <button className="text-button" type="button" disabled={busy || resendSeconds > 0} onClick={() => { void sendCode() }}>
+                  {resendSeconds > 0 ? `Resend code in ${resendSeconds}s` : 'Resend code'}
+                </button>
+                <button className="text-button" type="button" disabled={busy} onClick={startOver}>Use a different contact</button>
+              </div>
+            </>
+          )}
+          {lookupComplete && (
+            <section className="client-portal-results" aria-live="polite">
+              <div className="client-portal-results-heading">
+                <p className="auth-description">{loans.length > 0 ? `Showing ${loans.length} loan record${loans.length === 1 ? '' : 's'} associated with your verified contact.` : 'No loan applications were found for this verified contact.'}</p>
+                <button className="text-button" type="button" onClick={startOver}>Check another contact</button>
+              </div>
+              {loans.map((loan) => <ClientLoanStatusCard key={loan.loan_id} loan={loan} />)}
+            </section>
+          )}
+          {!clientPortalSupabase && <p className="form-error" role="alert">This site is not connected to Supabase.</p>}
+          <p className="auth-secure"><LockKeyhole size={14} /> Your loan details are shown only after contact verification.</p>
         </section>
       </section>
       <footer className="client-footer"><span>© {new Date().getFullYear()} E-Loan</span><Link to="/admin">Staff sign in <ChevronRight size={14} /></Link></footer>
@@ -988,7 +1415,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         ? activeApplications.filter(({ clients }) => clients.status !== 'approved')
         : activeApplications
     return records.filter(({ clients: client, id }) =>
-      `${client.first_name} ${client.last_name} ${client.email} ${client.contact_number} ${id}`.toLowerCase().includes(query),
+      `${client.first_name} ${client.last_name} ${client.email ?? ''} ${client.contact_number} ${id}`.toLowerCase().includes(query),
     )
   }, [activeApplications, applications, search, view])
 
@@ -1654,7 +2081,7 @@ function ApplicationTable({
                     }
                   }}
                 >
-                  <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email}</small></span></span></td>
+                  <td><span className="applicant-cell"><i>{initials(client.first_name, client.last_name)}</i><span><b>{client.first_name} {client.last_name}</b><small>{client.email || 'No email provided'}</small></span></span></td>
                   <td><span className="loan-reference"><small>LOAN / PAYMENT REF</small><code>{application.id}</code></span></td>
                   <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{termLabel(application.term_code, application.term_months)}</small></span></td>
                   <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day, application.schedule_version)}</td>
@@ -2037,7 +2464,7 @@ function ApplicationDialog({
       const secondColumnX = margin + contentWidth / 2
       const borrowerRows: Array<[string, string, string, string]> = [
         ['Borrower', `${client.first_name} ${client.last_name}`, 'Issued', new Date().toLocaleDateString('en-PH')],
-        ['Contact', displayContactNumber(client.contact_number), 'Email', client.email],
+        ['Contact', displayContactNumber(client.contact_number), 'Email', client.email ?? 'Not provided'],
         ['Address', client.address, 'Disbursed', application.disbursed_at ? formatDateOnly(application.disbursed_at) : 'Not recorded'],
       ]
       borrowerRows.forEach(([leftLabel, leftValue, rightLabel, rightValue]) => {
@@ -2247,7 +2674,7 @@ function ApplicationDialog({
         <header className="dialog-header"><div><p className="eyebrow">Application review</p><h2 id="dialog-title">{client.first_name} {client.last_name}</h2></div><button className="dialog-close" onClick={onClose} aria-label="Close details"><X size={19} /></button></header>
         <div className="dialog-content">
           <div className="detail-status-row"><span className={`status-pill ${client.status}`}>{client.status}</span><span>Submitted {new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric' })}</span>{!isPending && application.disbursed_at && <span>Disbursed {formatDateOnly(application.disbursed_at, { day: 'numeric', month: 'long', year: 'numeric' })}</span>}{isArchived && client.archived_at && <span>Archived {new Date(client.archived_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</span>}</div>
-          <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{displayContactNumber(client.contact_number)}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
+          <section className="detail-section"><h3>Contact information</h3><div className="detail-grid"><div className="detail-item"><Mail size={15} /><span><small>Email address</small><b>{client.email || 'Not provided'}</b></span></div><div className="detail-item"><Phone size={15} /><span><small>Contact number</small><b>{displayContactNumber(client.contact_number)}</b></span></div><div className="detail-item detail-wide"><MapPin size={15} /><span><small>Home address</small><b>{client.address}</b></span></div></div></section>
           <section className="detail-section">
             <h3>Notes</h3>
             <form className="client-note-form" onSubmit={submitNote}>
@@ -2394,5 +2821,5 @@ function AdminPage() {
 }
 
 export default function LendingApp() {
-  return <Routes><Route path="/" element={<ClientGateway />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes>
+  return <Routes><Route path="/" element={<ClientGateway />} /><Route path="/client" element={<ClientStatusPortal />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes>
 }

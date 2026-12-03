@@ -65,6 +65,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .field input::placeholder, .field textarea::placeholder { color: #a5ada5; }
 .field input:focus, .field textarea:focus, .field select:focus { border-color: #7eaa8d; box-shadow: 0 0 0 3px rgba(43,101,74,.07); }
 .amount-input { position: relative; }
+.field-hint { color: #8b968c; font-size: 8px; font-weight: 400; line-height: 1.4; }
 .amount-input > span { position: absolute; top: 14px; left: 13px; color: #7c897f; font-size: 12px; font-weight: 500; }
 .amount-input input { padding-left: 31px; }
 .field-error { color: #a4483d; font-size: 9px; font-weight: 500; line-height: 1.4; }
@@ -114,6 +115,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .confirmation-note { margin: 23px 0 27px; padding: 12px 15px; display: flex; align-items: center; gap: 9px; border: 1px solid #e4e9e1; border-radius: 7px; color: #6c796e; font-size: 10px; }
 .confirmation-note svg { color: var(--green); }
 .text-button { border: 0; padding: 6px; display: inline-flex; align-items: center; gap: 4px; background: transparent; color: var(--green); font-size: 11px; font-weight: 700; }
+.text-button:disabled { cursor: wait; opacity: .6; }
+.client-header-actions { display: flex; align-items: center; gap: 18px; }
+.client-header-link { display: inline-flex; align-items: center; gap: 6px; color: #42674d; text-decoration: none; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.client-header-link:hover { color: var(--green-dark); }
 
 .admin-auth-shell { min-height: 100vh; background: #f3f5ef; }
 .admin-auth-shell .client-header > a:last-child { display: flex; align-items: center; gap: 4px; color: #738077; text-decoration: none; font-size: 11px; }
@@ -125,6 +130,47 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .auth-submit { width: 100%; margin-top: 5px; }
 .auth-secure { margin: 19px 0 0; display: flex; align-items: center; justify-content: center; gap: 6px; color: #8a968c; font-size: 9px; }
 .auth-secure svg { color: var(--green); }
+.status-portal-shell { display: flex; flex-direction: column; }
+.client-portal-content { flex: 1; padding: 48px 20px; display: flex; align-items: flex-start; justify-content: center; }
+.client-portal-card { width: min(720px, 100%); padding: 32px; border: 1px solid var(--line); border-radius: 11px; background: #fff; box-shadow: 0 14px 45px rgba(39,59,43,.05); }
+.client-portal-card > h1 { margin: 3px 0 8px; color: #2d4033; font-family: 'DM Serif Display', Georgia, serif; font-size: 35px; font-weight: 400; }
+.client-portal-form { display: grid; gap: 13px; margin-top: 24px; }
+.client-portal-form .auth-submit { margin-top: 3px; }
+.client-portal-notice { margin: 0; color: #58765e; font-size: 10px; line-height: 1.5; }
+.client-portal-actions { margin-top: 12px; display: flex; justify-content: space-between; gap: 10px; }
+.client-portal-results { display: grid; gap: 14px; margin-top: 22px; }
+.client-portal-results-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.client-portal-results-heading .auth-description { max-width: 430px; }
+.client-loan-card { padding: 19px; border: 1px solid #e6ebe3; border-radius: 9px; background: #fff; }
+.client-loan-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.client-loan-heading .eyebrow { margin-bottom: 5px; font-size: 8px; }
+.client-loan-heading h2 { margin: 0; color: #33493a; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 13px; }
+.client-loan-greeting { margin: 11px 0 0; color: #748077; font-size: 10px; }
+.client-loan-summary { margin-top: 15px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.client-loan-summary > div { min-width: 0; padding: 10px; display: grid; gap: 5px; border: 1px solid #edf0ea; border-radius: 6px; background: #fbfcfa; }
+.client-loan-summary small { color: #859087; font-size: 8px; }
+.client-loan-summary strong { color: #405447; font-size: 10px; font-weight: 700; }
+.client-loan-note { margin: 14px 0 0; color: #738077; font-size: 10px; line-height: 1.6; }
+.client-schedule { margin-top: 17px; }
+.client-schedule h3 { margin: 0 0 8px; color: #405447; font-size: 11px; }
+.client-schedule ol, .client-payment-history ul { margin: 0; padding: 0; list-style: none; }
+.client-schedule ol { display: grid; gap: 7px; }
+.client-schedule li { padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; border: 1px solid #e8ede5; border-radius: 6px; background: #fafbf9; }
+.client-schedule li > div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.client-schedule li b { color: #405447; font-size: 9px; }
+.client-schedule li strong { color: #405447; font-size: 9px; }
+.client-schedule li > small { grid-column: 1 / -1; color: #879287; font-size: 8px; }
+.client-installment-status { padding: 3px 6px; border-radius: 10px; background: #edf3eb; color: #4a7451; font-size: 8px; font-weight: 700; }
+.client-installment-status.due-soon { background: #fff3d9; color: #8a641c; }
+.client-installment-status.overdue { background: #fae9e5; color: #a4483d; }
+.client-payment-history { margin-top: 13px; border: 1px solid #e8ede5; border-radius: 6px; color: #405447; font-size: 9px; }
+.client-payment-history summary { padding: 10px; cursor: pointer; font-weight: 700; }
+.client-payment-history ul { padding: 0 10px 8px; }
+.client-payment-history li { padding: 8px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; border-top: 1px solid #edf0ea; }
+.client-payment-history li span, .client-payment-history li small { color: #879287; font-size: 8px; }
+.client-payment-history li strong { color: #405447; font-size: 9px; }
+.client-payment-history li small { grid-column: 1 / -1; }
+.client-loan-submitted { margin: 13px 0 0; color: #929b93; font-size: 8px; }
 .access-denied { text-align: left; }
 .access-denied .button-secondary { margin-top: 23px; }
 .admin-loading { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px; background: #f4f6f1; color: #79847a; font-size: 12px; }
@@ -383,6 +429,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
+  .client-header-actions { gap: 10px; }
+  .client-header-actions .secure-label { display: none; }
   .application-wrap { display: block; }
   .application-intro { min-height: 0; padding: 34px 26px 26px; }
   .application-intro::after { right: -195px; bottom: -180px; }
@@ -414,10 +462,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 @media (max-width: 540px) {
   .client-header { height: 62px; padding-inline: 18px; }
+  .client-header-link { gap: 4px; font-size: 9px; }
   .brand { gap: 8px; font-size: 17px; }
   .brand-mark { width: 32px; height: 32px; border-radius: 9px; }
   .brand-light { font-size: 13px; }
   .secure-label { font-size: 9px; }
+  .client-portal-content { padding: 27px 14px; }
+  .client-portal-card { padding: 24px 18px; }
+  .client-portal-card > h1 { font-size: 30px; }
+  .client-portal-results-heading { align-items: flex-start; flex-direction: column; }
   .application-intro { padding: 29px 21px 22px; }
   .intro-content h1 { max-width: 360px; font-size: 39px; }
   .trust-list { grid-template-columns: 1fr; gap: 9px; margin-top: 17px; }

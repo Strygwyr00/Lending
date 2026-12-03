@@ -12,7 +12,7 @@ create table if not exists public.clients (
   last_name text not null,
   full_name text not null,
   contact_number text not null,
-  email text not null,
+  email text,
   address text not null,
   valid_id_url text,
   selfie_with_id_url text not null,
@@ -29,6 +29,7 @@ create table if not exists public.clients (
 
 alter table public.clients add column if not exists archived_at timestamptz;
 alter table public.clients alter column valid_id_url drop not null;
+alter table public.clients alter column email drop not null;
 
 create table if not exists public.client_notes (
   id uuid primary key default gen_random_uuid(),
@@ -458,7 +459,8 @@ begin
   if p_contact_number is null or p_contact_number !~ '^09[0-9]{9}$' then
     raise exception 'Enter an 11-digit Philippine contact number starting with 09.';
   end if;
-  if p_email is null or length(p_email) > 254 or position('@' in p_email) < 2 then
+  if nullif(btrim(p_email), '') is not null
+     and (length(btrim(p_email)) > 254 or position('@' in p_email) < 2) then
     raise exception 'Enter a valid email address.';
   end if;
   if p_address is null or length(btrim(p_address)) = 0 or length(p_address) > 500 then
@@ -516,7 +518,7 @@ begin
   values (
     p_client_id, btrim(p_first_name), btrim(p_last_name),
     btrim(p_first_name) || ' ' || btrim(p_last_name), btrim(p_contact_number),
-    lower(btrim(p_email)), btrim(p_address), null, p_selfie_path,
+    nullif(lower(btrim(p_email)), ''), btrim(p_address), null, p_selfie_path,
     case when p_terms_version = 'application-v1' then btrim(p_terms_signer_name) else null end,
     p_terms_version, now(), 'pending'
   );
@@ -746,7 +748,16 @@ set search_path = public, pg_temp
 as $$
 begin
   insert into public.profiles (id, full_name, role)
-  values (new.id, coalesce(new.raw_user_meta_data->>'full_name', new.email), 'client')
+  values (
+    new.id,
+    coalesce(
+      nullif(btrim(new.raw_user_meta_data->>'full_name'), ''),
+      nullif(btrim(new.email), ''),
+      nullif(btrim(new.phone), ''),
+      'E-Loan client'
+    ),
+    'client'
+  )
   on conflict (id) do nothing;
   return new;
 end;
@@ -756,6 +767,92 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
 after insert on auth.users
 for each row execute procedure public.handle_new_user();
+
+create or replace function public.get_client_loan_status()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_email text := '';
+  v_phone_digits text := '';
+  v_phone text;
+  v_result jsonb;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in with your verified email address or phone number to view loan status.';
+  end if;
+
+  select
+    case when email_confirmed_at is not null then lower(coalesce(email, '')) else '' end,
+    case
+      when phone_confirmed_at is not null
+        then regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')
+      else ''
+    end
+  into v_email, v_phone_digits
+  from auth.users
+  where id = auth.uid();
+
+  v_phone := case
+    when left(v_phone_digits, 2) = '63' then '0' || substr(v_phone_digits, 3)
+    else v_phone_digits
+  end;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'loan_id', l.id,
+        'client_name', c.full_name,
+        'application_status', c.status,
+        'loan_status', l.status,
+        'principal_amount', l.principal_amount::text,
+        'interest_rate', l.interest_rate::text,
+        'interest_basis', l.interest_basis,
+        'term_months', l.term_months,
+        'term_code', l.term_code,
+        'payment_frequency', l.payment_frequency,
+        'payment_day', l.payment_day,
+        'schedule_version', l.schedule_version,
+        'disbursed_at', l.disbursed_at,
+        'created_at', l.created_at,
+        'payments', coalesce(payment_rows.records, '[]'::jsonb)
+      )
+      order by l.created_at desc, l.id desc
+    ),
+    '[]'::jsonb
+  )
+  into v_result
+  from public.loans l
+  join public.clients c on c.id = l.client_id
+  left join lateral (
+    select jsonb_agg(
+      jsonb_build_object(
+        'amount', p.amount::text,
+        'payment_date', p.payment_date,
+        'scheduled_due_date', p.scheduled_due_date,
+        'reference', p.reference
+      )
+      order by p.payment_date desc, p.id desc
+    ) as records
+    from public.payments p
+    where p.loan_id = l.id
+  ) payment_rows on true
+  where (
+    (v_email <> '' and lower(c.email) = v_email)
+    or (
+      v_phone <> ''
+      and regexp_replace(c.contact_number, '[^0-9]', '', 'g') = v_phone
+    )
+  );
+
+  return v_result;
+end;
+$$;
+
+revoke all on function public.get_client_loan_status() from public, anon;
+grant execute on function public.get_client_loan_status() to authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (

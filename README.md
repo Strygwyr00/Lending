@@ -5,9 +5,10 @@ A lending application and client review workspace built with React, TypeScript, 
 ## Routes
 
 - `/` — Public client application: contact information, a selfie holding a government ID, and loan request details.
+- `/client` — Borrower status portal: verify the email or Philippine mobile number on an application to view its status, schedule, and recorded payments.
 - `/admin` — Staff sign-in and the protected application dashboard.
 
-Applicants provide an email address for follow-up; the public form does not create applicant accounts or collect passwords.
+Applicants must provide a Philippine mobile number; an email address is optional. Borrowers can use either registered contact to request a one-time verification code for the status portal. No password is required.
 
 ## Local development
 
@@ -27,9 +28,11 @@ Restart Vite after changing `.env.local`. Never put a Supabase service-role key 
 
 ## Supabase setup
 
-For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql`, `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql`, `supabase/migrations/20261129140000_total_loan_interest_and_15_day_schedule.sql`, `supabase/migrations/20261129150000_archive_applicants_and_notes.sql`, `supabase/migrations/20261129151000_restore_archived_applicants.sql`, `supabase/migrations/20261129152000_philippine_contact_and_selfie_only.sql`, `supabase/migrations/20261129153000_loan_invoices_and_payment_proofs.sql`, `supabase/migrations/20261129171000_checkbox_terms_without_typed_signature.sql`, `supabase/migrations/20261201172000_payout_schedules_and_disbursement_proofs.sql`, and `supabase/migrations/20261201185000_monthly_15_day_intervals_only.sql` in order before deploying the matching frontend. These migrations preserve submitted applications while adding application-term acceptance, applicant history, private payout details, revised repayment schedules for new loans, and private payment/disbursement proofs.
+For a new project, run `supabase/schema.sql` in the Supabase SQL Editor. For an existing installation, run `supabase/migrations/20261129000000_loan_repayment_schedules.sql`, `supabase/migrations/20261129132000_application_terms_and_repayment_periods.sql`, `supabase/migrations/20261129140000_total_loan_interest_and_15_day_schedule.sql`, `supabase/migrations/20261129150000_archive_applicants_and_notes.sql`, `supabase/migrations/20261129151000_restore_archived_applicants.sql`, `supabase/migrations/20261129152000_philippine_contact_and_selfie_only.sql`, `supabase/migrations/20261129153000_loan_invoices_and_payment_proofs.sql`, `supabase/migrations/20261129171000_checkbox_terms_without_typed_signature.sql`, `supabase/migrations/20261201172000_payout_schedules_and_disbursement_proofs.sql`, `supabase/migrations/20261201185000_monthly_15_day_intervals_only.sql`, and `supabase/migrations/20261203154500_client_status_portal.sql` in order before deploying the matching frontend. These migrations preserve submitted applications while adding application-term acceptance, applicant history, private payout details, revised repayment schedules for new loans, private payment/disbursement proofs, and verified client status access.
 
-The application accepts Philippine mobile numbers in `09XX XXX XXXX` format (11 digits beginning with `09`). Applicants accept the application terms with a checkbox; no typed full-name signature is requested. Acceptance time and terms version are recorded by the server, and historical typed signatures remain available for older applications. Applicants upload one photo of themselves holding their government ID; new submissions do not upload or store a separate ID image. Returning customers may submit another application; each submission is stored separately and receives its own loan/payment reference.
+To enable the borrower portal, enable email and phone OTP sign-in in Supabase Authentication. Set the email OTP template to include `{{ .Token }}`; configure an SMS provider and an SMS template that includes `{{ .Code }}` for phone verification. Phone sign-in uses Philippine numbers in `+63` format internally; applicants continue entering their number as `09XX XXX XXXX`.
+
+The application accepts Philippine mobile numbers in `09XX XXX XXXX` format (11 digits beginning with `09`); email is optional. Applicants accept the application terms with a checkbox; no typed full-name signature is requested. Acceptance time and terms version are recorded by the server, and historical typed signatures remain available for older applications. Applicants upload one photo of themselves holding their government ID; new submissions do not upload or store a separate ID image. Returning customers may submit another application; each submission is stored separately and receives its own loan/payment reference.
 
 Applicants choose a 1-week, 2-week, 1-month, or 2-month term and provide either a private GCash/Maya QR image or an e-wallet provider and Philippine mobile number; both are accepted together. New weekly loans have one payment at maturity, whether the term is one or two weeks. New monthly loans are paid every 15 days, producing two or four payments for one- or two-month terms. Existing loans retain their recorded schedule. Application terms record checkbox consent for review and do not state an interest rate or replace the final loan agreement. The terms version and server-side acceptance time are saved with the client record.
 
@@ -51,7 +54,7 @@ set role = 'admin'
 where id = '<staff-auth-user-id>';
 ```
 
-The public application uses only the anon key. It submits applications through the narrowly scoped database function; applicant records are not publicly readable.
+The public application uses only the anon key. It submits applications through the narrowly scoped database function; applicant records are not publicly readable. The client status portal verifies possession of the email address or mobile number through Supabase OTP before calling a restricted database function. That function returns only the verified contact's loan summary and payment records; it does not expose identity documents, addresses, payout details, or proof files.
 
 ## Render deployment
 
