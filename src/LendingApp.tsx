@@ -1375,7 +1375,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     0n,
   )
   const expectedReturnCents = capitalDisbursedCents + projectedInterestCents
-  const dueReminders = useMemo(() => {
+  const outstandingInstallments = useMemo(() => {
     if (duePaymentsLoading || duePaymentsError) return []
     const today = parseDateOnly(todayDate)
     if (!today) return []
@@ -1409,7 +1409,6 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         const dueDate = parseDateOnly(scheduledPayment.dueDate)
         if (!dueDate) continue
         const daysUntilDue = Math.round((dueDate.getTime() - today.getTime()) / 86400000)
-        if (daysUntilDue > dueSoonDays) continue
         const paid = paidByInstallment.get(`${application.id}:${scheduledPayment.dueDate}`) ?? 0n
         const remainingCents = paid >= scheduledPayment.amountCents ? 0n : scheduledPayment.amountCents - paid
         if (remainingCents > 0n) {
@@ -1419,6 +1418,20 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     }
     return result.sort((left, right) => left.daysUntilDue - right.daysUntilDue || left.dueDate.localeCompare(right.dueDate))
   }, [activeApplications, duePaymentRecords, duePaymentsError, duePaymentsLoading, todayDate])
+  const dueReminders = useMemo(
+    () => outstandingInstallments.filter(({ daysUntilDue }) => daysUntilDue <= dueSoonDays),
+    [outstandingInstallments],
+  )
+  const nextDuePaymentsByLoanId = useMemo(() => {
+    const nextDue = new Map<string, DueReminder>()
+    for (const installment of [...outstandingInstallments].sort((left, right) =>
+      left.dueDate.localeCompare(right.dueDate))) {
+      if (!nextDue.has(installment.application.id)) {
+        nextDue.set(installment.application.id, installment)
+      }
+    }
+    return nextDue
+  }, [outstandingInstallments])
 
   if (isAdmin === null) {
     return <main className="admin-loading"><span className="loading-mark"><CircleDollarSign size={21} /></span><p>Checking staff access…</p></main>
@@ -1460,27 +1473,30 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
 
         {loadError && <p className="admin-error" role="alert">{loadError}<button onClick={() => setLoadError('')} aria-label="Dismiss error"><X size={15} /></button></p>}
 
+        {(view === 'Overview' || view === 'Clients') && (
+          duePaymentsError
+            ? <p className="admin-error" role="alert">Due-date reminders could not be loaded: {duePaymentsError}<button onClick={() => { void loadDuePaymentRecords() }}>Retry</button></p>
+            : duePaymentsLoading
+              ? <p className="documents-loading">Checking upcoming due dates…</p>
+              : dueReminders.length > 0 && (
+                <section className="due-reminders" aria-labelledby="due-reminders-title">
+                  <header><span className="due-reminder-icon"><Clock3 size={18} /></span><div><h2 id="due-reminders-title">Payment deadlines need attention</h2><p>{dueReminders.length} unpaid installment{dueReminders.length === 1 ? '' : 's'} due within {dueSoonDays} days or overdue.</p></div></header>
+                  <ul>{dueReminders.slice(0, 8).map((reminder) => (
+                    <li key={`${reminder.application.id}-${reminder.dueDate}`}>
+                      <button type="button" onClick={() => { void openDetails(reminder.application) }}>
+                        <span><b>{reminder.application.clients.full_name}</b><small>{reminder.application.id} · due {formatDateOnly(reminder.dueDate)}</small></span>
+                        <strong>{formatCents(reminder.remainingCents)}</strong>
+                        <i className={reminder.daysUntilDue < 0 ? 'overdue' : ''}>{reminder.daysUntilDue < 0 ? `${Math.abs(reminder.daysUntilDue)}d overdue` : reminder.daysUntilDue === 0 ? 'Due today' : `Due in ${reminder.daysUntilDue}d`}</i>
+                      </button>
+                    </li>
+                  ))}</ul>
+                  {dueReminders.length > 8 && <small className="due-reminder-more">Showing 8 of {dueReminders.length} outstanding due dates.</small>}
+                </section>
+              )
+        )}
+
         {view === 'Overview' && (
           <>
-            {duePaymentsError
-              ? <p className="admin-error" role="alert">Due-date reminders could not be loaded: {duePaymentsError}<button onClick={() => { void loadDuePaymentRecords() }}>Retry</button></p>
-              : duePaymentsLoading
-                ? <p className="documents-loading">Checking upcoming due dates…</p>
-                : dueReminders.length > 0 && (
-                  <section className="due-reminders" aria-labelledby="due-reminders-title">
-                    <header><span className="due-reminder-icon"><Clock3 size={18} /></span><div><h2 id="due-reminders-title">Payment deadlines need attention</h2><p>{dueReminders.length} unpaid installment{dueReminders.length === 1 ? '' : 's'} due within {dueSoonDays} days or overdue.</p></div></header>
-                    <ul>{dueReminders.slice(0, 8).map((reminder) => (
-                      <li key={`${reminder.application.id}-${reminder.dueDate}`}>
-                        <button type="button" onClick={() => { void openDetails(reminder.application) }}>
-                          <span><b>{reminder.application.clients.full_name}</b><small>{reminder.application.id} · due {formatDateOnly(reminder.dueDate)}</small></span>
-                          <strong>{formatCents(reminder.remainingCents)}</strong>
-                          <i className={reminder.daysUntilDue < 0 ? 'overdue' : ''}>{reminder.daysUntilDue < 0 ? `${Math.abs(reminder.daysUntilDue)}d overdue` : reminder.daysUntilDue === 0 ? 'Due today' : `Due in ${reminder.daysUntilDue}d`}</i>
-                        </button>
-                      </li>
-                    ))}</ul>
-                    {dueReminders.length > 8 && <small className="due-reminder-more">Showing 8 of {dueReminders.length} outstanding due dates.</small>}
-                  </section>
-                )}
             <section className="welcome-strip">
               <div><span className="welcome-icon"><Banknote size={19} /></span><div><b>Application overview</b><p>Review new requests and keep client information in one place.</p></div></div>
               <button className="button-primary button-compact" onClick={() => setView('Applications')}>View applications <ArrowRight size={15} /></button>
@@ -1511,6 +1527,10 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
             query={search}
             onQueryChange={setSearch}
             onRefresh={() => { void loadApplications() }}
+            showDueDate={view === 'Clients'}
+            nextDuePayments={nextDuePaymentsByLoanId}
+            dueDatesLoading={duePaymentsLoading}
+            dueDatesError={duePaymentsError}
           />
         )}
 
@@ -1576,6 +1596,10 @@ function ApplicationTable({
   query,
   onQueryChange,
   onRefresh,
+  showDueDate = false,
+  nextDuePayments,
+  dueDatesLoading = false,
+  dueDatesError = '',
 }: {
   applications: LoanRecord[]
   loading: boolean
@@ -1585,6 +1609,10 @@ function ApplicationTable({
   query?: string
   onQueryChange?: (value: string) => void
   onRefresh?: () => void
+  showDueDate?: boolean
+  nextDuePayments?: Map<string, DueReminder>
+  dueDatesLoading?: boolean
+  dueDatesError?: string
 }) {
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
 
@@ -1605,10 +1633,11 @@ function ApplicationTable({
       </div>
       <div className="table-scroll">
         <table className="application-table">
-          <thead><tr><th>Applicant</th><th>Loan / payment ref</th><th>Loan request</th><th>Payment schedule</th><th>Submitted</th><th>Review status</th></tr></thead>
+          <thead><tr><th>Applicant</th><th>Loan / payment ref</th><th>Loan request</th><th>Payment schedule</th><th>Submitted</th>{showDueDate && <th>Next payment due</th>}<th>Review status</th></tr></thead>
           <tbody>
-            {loading ? <tr><td className="table-message" colSpan={6}>Loading secure records…</td></tr> : applications.map((application) => {
+            {loading ? <tr><td className="table-message" colSpan={showDueDate ? 7 : 6}>Loading secure records…</td></tr> : applications.map((application) => {
               const { clients: client } = application
+              const nextDue = nextDuePayments?.get(application.id)
               return (
                 <tr
                   key={application.id}
@@ -1630,6 +1659,29 @@ function ApplicationTable({
                   <td><span className="loan-cell"><b>{pesos(application.principal_amount)}</b><small>{termLabel(application.term_code, application.term_months)}</small></span></td>
                   <td>{paymentFrequencyLabel(application.payment_frequency, application.payment_day, application.schedule_version)}</td>
                   <td>{new Date(client.created_at).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                  {showDueDate && <td>
+                    {dueDatesLoading
+                      ? <span className="client-due-cell muted">Checking due dates…</span>
+                      : dueDatesError
+                        ? <span className="client-due-cell muted">Due date unavailable</span>
+                        : nextDue
+                          ? <span className="client-due-cell">
+                            <b>{formatDateOnly(nextDue.dueDate)}</b>
+                            <small className={`client-due-status ${nextDue.daysUntilDue < 0 ? 'overdue' : nextDue.daysUntilDue <= dueSoonDays ? 'due-soon' : 'upcoming'}`}>
+                              {nextDue.daysUntilDue < 0
+                                ? `${Math.abs(nextDue.daysUntilDue)} day${Math.abs(nextDue.daysUntilDue) === 1 ? '' : 's'} overdue`
+                                : nextDue.daysUntilDue === 0
+                                  ? 'Due today'
+                                  : nextDue.daysUntilDue <= dueSoonDays
+                                    ? `Due in ${nextDue.daysUntilDue} day${nextDue.daysUntilDue === 1 ? '' : 's'}`
+                                    : `Due in ${nextDue.daysUntilDue} days`}
+                            </small>
+                            <small>{formatCents(nextDue.remainingCents)} remaining</small>
+                          </span>
+                          : <span className="client-due-cell muted">
+                            {client.status === 'approved' && application.disbursed_at ? 'All installments paid' : 'Not scheduled'}
+                          </span>}
+                  </td>}
                   <td><span className={`status-pill ${client.status}`}>{client.status}</span></td>
                 </tr>
               )

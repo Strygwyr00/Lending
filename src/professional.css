@@ -220,6 +220,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .applicant-cell > span, .loan-cell { display: grid; gap: 4px; }
 .applicant-cell b, .loan-cell b { color: #425247; font-size: 10px; font-weight: 600; }
 .applicant-cell small, .loan-cell small { color: #99a299; font-size: 8px; }
+.client-due-cell { display: grid; justify-items: start; gap: 4px; white-space: normal; }
+.client-due-cell > b { color: #425247; font-size: 9px; font-weight: 700; }
+.client-due-cell > small { color: #89958a; font-size: 8px; }
+.client-due-cell > .client-due-status { padding: 3px 6px; border-radius: 10px; background: #edf4eb; color: #4b7452; font-weight: 700; white-space: nowrap; }
+.client-due-cell > .client-due-status.due-soon { background: #fff3d9; color: #8a641c; }
+.client-due-cell > .client-due-status.overdue { background: #fae9e5; color: #a4483d; }
+.client-due-cell.muted { color: #89958a; font-size: 8px; }
 .loan-reference { display: grid; gap: 4px; }
 .loan-reference small { color: #99a299; font-size: 7px; letter-spacing: .3px; }
 .loan-reference code { color: #3e5846; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 9px; font-weight: 700; }
