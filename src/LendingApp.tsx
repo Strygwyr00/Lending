@@ -163,6 +163,7 @@ type NewScheduledPayment = {
 }
 
 type DocumentLinks = {
+  applicationId: string
   validId?: string
   selfie?: string
   payoutQr?: string
@@ -1839,6 +1840,8 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       setPaymentsLoading(false)
       return
     }
+    const payoutQrPath = application.clients.payout_qr_path
+    const payoutQrBelongsToApplicant = Boolean(payoutQrPath?.startsWith(`${application.client_id}/`))
     const [idResult, selfieResult, payoutQrResult, disbursementProofResult, contractResult, notesResult, paymentsResult] = await Promise.all([
       application.clients.valid_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.valid_id_url, 60)
@@ -1846,8 +1849,8 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       application.clients.selfie_with_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.selfie_with_id_url, 60)
         : Promise.resolve(null),
-      application.clients.payout_qr_path
-        ? supabase.storage.from('loan-payout-details').createSignedUrl(application.clients.payout_qr_path, 600)
+      payoutQrBelongsToApplicant && payoutQrPath
+        ? supabase.storage.from('loan-payout-details').createSignedUrl(payoutQrPath, 600)
         : Promise.resolve(null),
       application.disbursement_proof_path
         ? supabase.storage.from('loan-disbursement-proofs').createSignedUrl(application.disbursement_proof_path, 600)
@@ -1871,6 +1874,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     if (failedResult) setDocumentError(failedResult.message)
     else {
       setDocumentLinks({
+        applicationId: application.id,
         validId: idResult?.data.signedUrl,
         selfie: selfieResult?.data.signedUrl,
         payoutQr: payoutQrResult?.data.signedUrl,
@@ -1909,8 +1913,15 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setPaymentsLoading(false)
   }
 
-  async function updateStatus(status: Exclude<ClientStatus, 'pending'>): Promise<boolean> {
+  async function updateStatus(status: Exclude<ClientStatus, 'pending'>, interestRate: string | null = null): Promise<boolean> {
     if (!supabase || !selected) return false
+    if (
+      interestRate !== null
+      && (!/^\d{1,3}(?:\.\d{1,2})?$/.test(interestRate) || decimalToCents(interestRate) > 99999n)
+    ) {
+      setActionError('Enter a custom total interest rate between 0 and 999.99%.')
+      return false
+    }
     const targetLoanId = selected.id
     const targetClientId = selected.client_id
     const requestId = detailsRequest.current
@@ -1920,16 +1931,26 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       const review = await supabase.rpc('review_loan_application', {
         p_loan_id: targetLoanId,
         p_client_status: status,
-        p_interest_rate: null,
+        p_interest_rate: status === 'approved' ? interestRate : null,
         p_disbursed_at: null,
       })
       if (review.error) throw review.error
 
-      setApplications((current) => current.map((item) => item.client_id === targetClientId
-        ? { ...item, clients: { ...item.clients, status } }
-        : item))
+      setApplications((current) => current.map((item) => ({
+        ...item,
+        ...(status === 'approved' && interestRate !== null && item.id === targetLoanId
+          ? { interest_rate: interestRate, interest_basis: 'total' as const }
+          : {}),
+        ...(item.client_id === targetClientId ? { clients: { ...item.clients, status } } : {}),
+      })))
       setSelected((current) => current?.id === targetLoanId
-        ? { ...current, clients: { ...current.clients, status } }
+        ? {
+          ...current,
+          ...(status === 'approved' && interestRate !== null
+            ? { interest_rate: interestRate, interest_basis: 'total' as const }
+            : {}),
+          clients: { ...current.clients, status },
+        }
         : current)
       return true
     } catch (cause) {
@@ -1978,7 +1999,9 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       const signedProof = await supabase.storage.from('loan-disbursement-proofs').createSignedUrl(proofPath, 600)
       if (signedProof.error) setDocumentError(`Disbursement recorded, but the proof link could not be opened: ${signedProof.error.message}`)
       else if (signedProof.data?.signedUrl && requestId === detailsRequest.current) {
-        setDocumentLinks((current) => ({ ...(current ?? {}), disbursementProof: signedProof.data.signedUrl }))
+        setDocumentLinks((current) => current?.applicationId === targetLoanId
+          ? { ...current, disbursementProof: signedProof.data.signedUrl }
+          : current)
       }
       return true
     } catch (cause) {
@@ -2362,7 +2385,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         actionError={actionError}
         updating={updating}
         onClose={() => setSelected(null)}
-        onStatusChange={(status) => updateStatus(status)}
+        onStatusChange={(status, interestRate) => updateStatus(status, interestRate ?? null)}
         onRecordDisbursement={recordDisbursement}
         onAddNote={addClientNote}
         onRecordPayment={addScheduledPayment}
@@ -2722,7 +2745,7 @@ function ApplicationDialog({
   actionError: string
   updating: boolean
   onClose: () => void
-  onStatusChange: (status: Exclude<ClientStatus, 'pending'>) => Promise<boolean>
+  onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string | null) => Promise<boolean>
   onRecordDisbursement: (disbursedAt: string, proof: File) => Promise<boolean>
   onAddNote: (note: string) => Promise<boolean>
   onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
@@ -2730,12 +2753,16 @@ function ApplicationDialog({
   onRestore: () => void
 }) {
   const { clients: client } = application
+  const currentDocuments = documents?.applicationId === application.id ? documents : null
+  const hasPayoutQr = Boolean(client.payout_qr_path?.startsWith(`${application.client_id}/`))
   const [disbursedAtInput, setDisbursedAtInput] = useState(localDateInputValue())
   const [disbursementProof, setDisbursementProof] = useState<File | null>(null)
   const [disbursementError, setDisbursementError] = useState('')
   const [invoiceError, setInvoiceError] = useState('')
   const [generatingInvoice, setGeneratingInvoice] = useState(false)
   const [noteDraft, setNoteDraft] = useState('')
+  const [customizeInterestRate, setCustomizeInterestRate] = useState(false)
+  const [customInterestRate, setCustomInterestRate] = useState(String(application.interest_rate))
   const disbursementProofInput = useRef<HTMLInputElement>(null)
   const isArchived = client.archived_at !== null
   const isPending = client.status === 'pending' && !isArchived
@@ -2752,10 +2779,12 @@ function ApplicationDialog({
   const effectiveInterestBasis = application.contract_path || decimalToCents(application.interest_rate) > 0n
     ? application.interest_basis
     : 'total'
-  const rateIsValid = /^\d{1,3}(?:\.\d{1,2})?$/.test(effectiveRate)
-    && decimalToCents(effectiveRate) <= 99999n
+  const projectedRate = isPending && customizeInterestRate ? customInterestRate : effectiveRate
+  const projectedInterestBasis = isPending && customizeInterestRate ? 'total' : effectiveInterestBasis
+  const rateIsValid = /^\d{1,3}(?:\.\d{1,2})?$/.test(projectedRate)
+    && decimalToCents(projectedRate) <= 99999n
   const interestCents = rateIsValid
-    ? calculateInterestCents(application.principal_amount, effectiveRate, application.term_months, application.term_code, effectiveInterestBasis)
+    ? calculateInterestCents(application.principal_amount, projectedRate, application.term_months, application.term_code, projectedInterestBasis)
     : null
   const totalReturnCents = interestCents === null
     ? null
@@ -2770,6 +2799,8 @@ function ApplicationDialog({
     setDisbursementError('')
     setInvoiceError('')
     setNoteDraft('')
+    setCustomizeInterestRate(false)
+    setCustomInterestRate(String(application.interest_rate))
   }, [application.id, application.disbursed_at])
 
   async function downloadInvoice() {
@@ -3053,16 +3084,25 @@ function ApplicationDialog({
               {client.payout_provider && client.payout_account_number
                 ? <div><small>{client.payout_provider} mobile number</small><strong>{displayContactNumber(client.payout_account_number)}</strong></div>
                 : <div><small>Mobile payout number</small><strong>Not provided</strong></div>}
-              <div><small>QR image</small><strong>{client.payout_qr_path ? 'Provided' : 'Not provided'}</strong></div>
+              <div><small>QR image</small><strong>{hasPayoutQr ? 'Provided' : 'Not provided'}</strong></div>
             </div>
-            {!documents && !documentError && <p className="documents-loading">Loading private payout details…</p>}
+            {!currentDocuments && !documentError && <p className="documents-loading">Loading private payout details…</p>}
+            {client.payout_qr_path && !hasPayoutQr && <p className="document-error" role="alert">The saved payout QR does not belong to this applicant and was not opened.</p>}
           </section>
-          <section className="detail-section"><h3>Signed loan contract</h3>{application.contract_signed_at ? <div className="loan-summary projection-summary"><div><small>Signature</small><strong>Drawn signature included in contract PDF</strong></div><div><small>Signed</small><strong>{new Date(application.contract_signed_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div></div> : <p className="calculation-note">{client.terms_accepted_at ? 'This is an older application; ask the applicant to submit a new application with a signed contract before approval.' : 'No signed contract was recorded.'}</p>}</section>
+          <section className="detail-section">
+            <h3>Signed loan contract</h3>
+            {application.contract_signed_at ? (
+              <>
+                <div className="loan-summary projection-summary"><div><small>Signature</small><strong>Drawn signature included in contract PDF</strong></div><div><small>Signed</small><strong>{new Date(application.contract_signed_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div></div>
+                {currentDocuments?.contract && <ContractPdfPreview url={currentDocuments.contract} />}
+              </>
+            ) : <p className="calculation-note">{client.terms_accepted_at ? 'This is an older application; ask the applicant to submit a new application with a signed contract before approval.' : 'No signed contract was recorded.'}</p>}
+          </section>
           <section className="detail-section">
             <h3>{isPending ? 'Signed projected loan terms' : awaitingDisbursement ? 'Approved — awaiting disbursement' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
             {hasDisbursementDate ? (
               <div className="loan-summary projection-summary">
-                <div><small>Total loan interest</small><strong>{rateLabel(effectiveRate)}</strong></div>
+                <div><small>Total loan interest</small><strong>{rateLabel(projectedRate)}</strong></div>
                 <div><small>Disbursed on</small><strong>{application.disbursed_at ? formatDateOnly(application.disbursed_at) : 'Not recorded'}</strong></div>
               </div>
             ) : isArchived || client.status === 'rejected' ? <p className="calculation-note">{isArchived
@@ -3076,9 +3116,21 @@ function ApplicationDialog({
                 <button className="button-primary" type="button" disabled={updating || !disbursementProof} onClick={() => { void submitDisbursement() }}>{updating ? 'Saving…' : 'Record disbursement'}<Check size={15} /></button>
               </div>
             )}
+            {isPending && (
+              <div className="approval-rate-customization">
+                {customizeInterestRate ? (
+                  <>
+                    <label className="field">Custom total interest rate for this loan (%)<input type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onChange={(event) => setCustomInterestRate(event.target.value)} /></label>
+                    <p className="calculation-note">This override will be used for approval and repayment calculations. The applicant’s signed PDF will retain the rate they signed.</p>
+                    <button className="text-button" type="button" onClick={() => { setCustomInterestRate(effectiveRate); setCustomizeInterestRate(false) }}>Use applicant’s signed rate</button>
+                  </>
+                ) : <button className="text-button" type="button" onClick={() => { setCustomInterestRate(effectiveRate); setCustomizeInterestRate(true) }}>Customize interest rate</button>}
+              </div>
+            )}
             {interestCents !== null && totalReturnCents !== null && (
               <>
                 <div className="return-preview">
+                  <div><small>{customizeInterestRate ? 'Custom total rate' : 'Applicant’s total rate'}</small><strong>{rateLabel(projectedRate)}</strong></div>
                   <div><small>Projected interest</small><strong>{formatCents(interestCents)}</strong></div>
                   <div><small>Expected total repayment</small><strong>{formatCents(totalReturnCents)}</strong></div>
                 </div>
@@ -3102,16 +3154,18 @@ function ApplicationDialog({
                   />)}</ol>
                 </details>
               </>
-            ) : (isPending || awaitingDisbursement) && <p className="calculation-note">{!rateIsValid ? 'The signed application does not contain a valid interest rate.' : 'The schedule dates shown are projections until the funds are disbursed.'}</p>}
+            ) : (isPending || awaitingDisbursement) && <p className="calculation-note">{!rateIsValid
+              ? customizeInterestRate ? 'Enter a valid custom total interest rate between 0 and 999.99%.' : 'The signed application does not contain a valid interest rate.'
+              : 'The schedule dates shown are projections until the funds are disbursed.'}</p>}
           </section>
           <section className="detail-section"><h3>Identity documents</h3><div className="document-list">
-            {documents && <>
-              {documents.validId ? <a href={documents.validId} target="_blank" rel="noreferrer"><FileCheck2 size={17} /><span><b>Government ID</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a> : <p className="documents-loading">No ID document saved for this application.</p>}
-              {documents.selfie ? <a href={documents.selfie} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Selfie with ID</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a> : <p className="documents-loading">No selfie saved for this application.</p>}
+            {currentDocuments && <>
+              {currentDocuments.validId ? <a href={currentDocuments.validId} target="_blank" rel="noreferrer"><FileCheck2 size={17} /><span><b>Government ID</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a> : <p className="documents-loading">No ID document saved for this application.</p>}
+              {currentDocuments.selfie ? <a href={currentDocuments.selfie} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Selfie with ID</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a> : <p className="documents-loading">No selfie saved for this application.</p>}
             </>}
-            {!documents && (documentError ? <p className="document-error" role="alert">{documentError}</p> : <p className="documents-loading">Loading private documents…</p>)}
-            {documents?.disbursementProof && <a href={documents.disbursementProof} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Proof of loan disbursement</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
-            {documents?.contract && <a href={documents.contract} target="_blank" rel="noreferrer"><FileCheck2 size={17} /><span><b>View signed loan contract</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
+            {!currentDocuments && (documentError ? <p className="document-error" role="alert">{documentError}</p> : <p className="documents-loading">Loading private documents…</p>)}
+            {currentDocuments?.disbursementProof && <a href={currentDocuments.disbursementProof} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Proof of loan disbursement</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
+            {currentDocuments?.contract && <a href={currentDocuments.contract} target="_blank" rel="noreferrer"><FileCheck2 size={17} /><span><b>Download signed loan contract</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
             {hasDisbursementDate && !application.disbursement_proof_path && <p className="documents-loading">No disbursement proof was saved for this loan.</p>}
           </div></section>
         </div>
@@ -3122,7 +3176,7 @@ function ApplicationDialog({
               {isArchived
                 ? <button className="restore-button" disabled={updating} onClick={onRestore}><RotateCcw size={15} />Restore applicant</button>
                 : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
-              {documents?.payoutQr && <a className="document-proof-link payout-qr-footer-link" href={documents.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View QR</a>}
+              {hasPayoutQr && currentDocuments?.payoutQr && <a className="document-proof-link payout-qr-footer-link" href={currentDocuments.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View QR</a>}
               {hasDisbursementDate && schedule.length > 0 && (
                 <div className="footer-invoice-action">
                   <button className="invoice-download-button" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
@@ -3132,7 +3186,7 @@ function ApplicationDialog({
                 </div>
               )}
             </div>
-            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !application.contract_path} onClick={() => { void onStatusChange('approved') }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
+            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !application.contract_path || !rateIsValid} onClick={() => { void onStatusChange('approved', customizeInterestRate ? projectedRate : null) }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
           </div>
         </footer>
       </section>
