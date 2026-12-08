@@ -26,6 +26,8 @@ import {
   X,
 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
+import type { PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist'
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { clientPortalSupabase, supabase } from './lib/supabase'
 
 type ClientStatus = 'pending' | 'approved' | 'rejected'
@@ -36,8 +38,6 @@ type PayoutProvider = 'GCash' | 'Maya'
 type ScheduleVersion = 'legacy' | 'fixed-interval-v1' | 'fixed-interval-v2'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'History'
-
-const applicationTermsVersion = 'application-v2'
 
 type ClientRecord = {
   id: string
@@ -80,6 +80,9 @@ type LoanRecord = {
   schedule_version: ScheduleVersion
   disbursed_at: string | null
   disbursement_proof_path: string | null
+  contract_path: string | null
+  contract_signed_name: string | null
+  contract_signed_at: string | null
   purpose: string | null
   status: LoanStatus
   created_at: string
@@ -164,6 +167,7 @@ type DocumentLinks = {
   selfie?: string
   payoutQr?: string
   disbursementProof?: string
+  contract?: string
 }
 
 const initialForm: FormValues = {
@@ -589,6 +593,168 @@ function StepIndicator({ step }: { step: number }) {
   )
 }
 
+type ContractPdfInput = {
+  borrowerName: string
+  principalCents: bigint
+  term: RepaymentTerm
+  periodicRate: number
+  rateDescription: string
+  interestCents: bigint
+  totalCents: bigint
+  schedule: ScheduledPayment[]
+  signatureDataUrl?: string
+}
+
+async function createLoanContractPdf(input: ContractPdfInput) {
+  const { jsPDF } = await import('jspdf')
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageWidth = pdf.internal.pageSize.getWidth()
+  const pageHeight = pdf.internal.pageSize.getHeight()
+  const margin = 17
+  const contentWidth = pageWidth - margin * 2
+  const php = (cents: bigint) => formatCents(cents).replace('₱', 'PHP ')
+  let y = 20
+
+  pdf.setFillColor(36, 80, 57)
+  pdf.rect(0, 0, pageWidth, 31, 'F')
+  pdf.setTextColor(255, 255, 255)
+  pdf.setFont('helvetica', 'bold')
+  pdf.setFontSize(16)
+  pdf.text('E-Loan', margin, 14)
+  pdf.setFont('helvetica', 'normal')
+  pdf.setFontSize(8)
+  pdf.text('CONDITIONAL LOAN AGREEMENT', margin, 22)
+  y = 42
+
+  const lines = [
+    `Borrower: ${input.borrowerName}`,
+    `Requested principal: ${php(input.principalCents)}`,
+    `Term: ${termLabel(input.term, termMonthsValue(input.term))}`,
+    `Rate: ${input.rateDescription}`,
+    `Projected interest: ${php(input.interestCents)}`,
+    `Projected total repayment: ${php(input.totalCents)}`,
+    '',
+    'PROJECTED REPAYMENT SCHEDULE',
+    ...input.schedule.map((payment, index) =>
+      `${index + 1}. ${formatDateOnly(payment.dueDate)} - ${php(payment.amountCents)}`,
+    ),
+    '',
+    'The repayment dates above are estimates based on today as the assumed approval and disbursement date. The loan term and repayment schedule begin when funds are actually disbursed. If the disbursement date changes, the due dates move accordingly; the signed rate and repayment amounts do not change unless the borrower agrees to updated terms.',
+    '',
+    'This application is subject to lender review and approval. No funds are released unless the application is approved. The borrower confirms that the information provided is accurate and that they have reviewed the projected loan terms above.',
+    '',
+    'Borrower drawn signature:',
+    'Signature date and time are recorded by the application system on submission.',
+  ]
+
+  pdf.setTextColor(45, 59, 48)
+  lines.forEach((line) => {
+    if (line === 'Borrower drawn signature:') {
+      if (y + 28 > pageHeight - 18) {
+        pdf.addPage()
+        y = 20
+      }
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(8)
+      pdf.text(line, margin, y)
+      y += 3
+      if (input.signatureDataUrl) {
+        pdf.addImage(input.signatureDataUrl, 'PNG', margin, y, 65, 20)
+      } else {
+        pdf.line(margin, y + 18, margin + 65, y + 18)
+      }
+      y += 24
+      return
+    }
+    const wrapped = pdf.splitTextToSize(line, contentWidth)
+    const lineHeight = line ? 5 : 3
+    if (y + wrapped.length * lineHeight > pageHeight - 18) {
+      pdf.addPage()
+      y = 20
+    }
+    if (line === 'PROJECTED REPAYMENT SCHEDULE') {
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(9)
+    } else {
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(8)
+    }
+    pdf.text(wrapped, margin, y)
+    y += wrapped.length * lineHeight
+  })
+
+  return pdf.output('blob')
+}
+
+function ContractPdfPreview({ url }: { url: string }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [pageNumber, setPageNumber] = useState(1)
+  const [pageCount, setPageCount] = useState(1)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    let renderTask: RenderTask | undefined
+    let loadingTask: PDFDocumentLoadingTask | undefined
+
+    async function renderPage() {
+      setLoading(true)
+      setError('')
+      try {
+        const pdfjs = await import('pdfjs-dist')
+        pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+        loadingTask = pdfjs.getDocument(url)
+        const document = await loadingTask.promise
+        if (cancelled) return
+        setPageCount(document.numPages)
+        const page = await document.getPage(Math.min(pageNumber, document.numPages))
+        const canvas = canvasRef.current
+        const context = canvas?.getContext('2d')
+        if (!canvas || !context) throw new Error('Canvas rendering is unavailable.')
+
+        const baseViewport = page.getViewport({ scale: 1 })
+        const scale = Math.min((canvas.parentElement?.clientWidth ?? 640) / baseViewport.width, 1.25)
+        const viewport = page.getViewport({ scale })
+        const outputScale = window.devicePixelRatio || 1
+        canvas.width = Math.ceil(viewport.width * outputScale)
+        canvas.height = Math.ceil(viewport.height * outputScale)
+        canvas.style.width = `${Math.floor(viewport.width)}px`
+        canvas.style.height = `${Math.floor(viewport.height)}px`
+        renderTask = page.render({
+          canvasContext: context,
+          viewport,
+          transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
+        })
+        await renderTask.promise
+      } catch (cause) {
+        if (!cancelled) setError(getErrorMessage(cause, 'Unable to display the contract preview.'))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    void renderPage()
+    return () => {
+      cancelled = true
+      renderTask?.cancel()
+      if (loadingTask) void loadingTask.destroy().catch(() => {})
+    }
+  }, [pageNumber, url])
+
+  return (
+    <div className="contract-preview-frame">
+      <div className="contract-preview-pages">
+        <button type="button" className="text-button" disabled={pageNumber <= 1} onClick={() => setPageNumber((current) => current - 1)}>Previous page</button>
+        <span>Page {pageNumber} of {pageCount}</span>
+        <button type="button" className="text-button" disabled={pageNumber >= pageCount} onClick={() => setPageNumber((current) => current + 1)}>Next page</button>
+      </div>
+      {loading && <p className="contract-preview-status" role="status">Rendering contract preview…</p>}
+      {error ? <p className="contract-preview-error" role="alert">{error} <a href={url} target="_blank" rel="noreferrer">Open the PDF in a new tab.</a></p> : <canvas ref={canvasRef} className="contract-preview-canvas" aria-label={`Loan contract page ${pageNumber}`} />}
+    </div>
+  )
+}
+
 function ClientGateway() {
   const [step, setStep] = useState(1)
   const [form, setForm] = useState<FormValues>(initialForm)
@@ -596,16 +762,138 @@ function ClientGateway() {
   const [payoutQr, setPayoutQr] = useState<File | null>(null)
   const [consent, setConsent] = useState(false)
   const [termsAccepted, setTermsAccepted] = useState(false)
+  const [signatureDataUrl, setSignatureDataUrl] = useState('')
+  const [signatureRevision, setSignatureRevision] = useState(0)
+  const [customRate, setCustomRate] = useState(false)
+  const [customInterestRate, setCustomInterestRate] = useState('')
+  const [contractPreviewUrl, setContractPreviewUrl] = useState('')
+  const [contractPreviewFingerprint, setContractPreviewFingerprint] = useState('')
   const [saving, setSaving] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState('')
+  const signatureCanvas = useRef<HTMLCanvasElement>(null)
+  const isDrawingSignature = useRef(false)
+  const signatureHasInk = useRef(false)
+
+  const quote = useMemo(() => {
+    if (!form.term || !form.amount) return null
+    try {
+      const principalCents = decimalToCents(moneyToDecimal(form.amount))
+      if (principalCents < 100000n) return null
+      const isWeekly = form.term === '1_week' || form.term === '2_weeks'
+      const periodicRate = isWeekly ? 10 : 20
+      const periods = form.term === '2_weeks' || form.term === '2_months' ? 2 : 1
+      const totalRate = customRate
+        ? moneyToDecimal(customInterestRate)
+        : moneyToDecimal(String(periodicRate * periods))
+      if (decimalToCents(totalRate) > 99999n) return null
+      const interestCents = calculateInterestCents(moneyToDecimal(form.amount), totalRate, termMonthsValue(form.term), form.term, 'total')
+      const totalCents = principalCents + interestCents
+      const schedule = createPaymentSchedule(
+        localDateInputValue(),
+        form.paymentFrequency,
+        null,
+        termMonthsValue(form.term),
+        form.term,
+        totalCents,
+        'fixed-interval-v2',
+      )
+      const rateDescription = customRate
+        ? `${totalRate}% total for this term`
+        : `${periodicRate}% per ${isWeekly ? 'week' : 'month'} (${totalRate}% total for this term)`
+      return { principalCents, periodicRate, totalRate, rateDescription, interestCents, totalCents, schedule }
+    } catch {
+      return null
+    }
+  }, [customInterestRate, customRate, form.amount, form.paymentFrequency, form.term])
+
+  const contractFingerprint = JSON.stringify([
+    form.firstName.trim(),
+    form.lastName.trim(),
+    form.amount,
+    form.term,
+    form.paymentFrequency,
+    customRate,
+    customInterestRate,
+    quote?.totalRate ?? '',
+    signatureRevision,
+  ])
+  const hasCurrentContractPreview = Boolean(contractPreviewUrl) && contractPreviewFingerprint === contractFingerprint
+
+  useEffect(() => () => {
+    if (contractPreviewUrl) URL.revokeObjectURL(contractPreviewUrl)
+  }, [contractPreviewUrl])
+
+  function resetContractSignature() {
+    const canvas = signatureCanvas.current
+    const context = canvas?.getContext('2d')
+    if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height)
+    signatureHasInk.current = false
+    setSignatureDataUrl('')
+    setSignatureRevision((current) => current + 1)
+    setTermsAccepted(false)
+  }
+
+  function signaturePoint(event: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = event.currentTarget
+    const rect = canvas.getBoundingClientRect()
+    return {
+      x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height,
+    }
+  }
+
+  function startSignature(event: React.PointerEvent<HTMLCanvasElement>) {
+    event.preventDefault()
+    const canvas = event.currentTarget
+    const context = canvas.getContext('2d')
+    if (!context) {
+      setError('Signature drawing is unavailable in this browser.')
+      return
+    }
+    const point = signaturePoint(event)
+    context.strokeStyle = '#244f39'
+    context.lineWidth = 3
+    context.lineCap = 'round'
+    context.lineJoin = 'round'
+    context.beginPath()
+    context.moveTo(point.x, point.y)
+    canvas.setPointerCapture(event.pointerId)
+    signatureHasInk.current = false
+    isDrawingSignature.current = true
+  }
+
+  function drawSignature(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!isDrawingSignature.current) return
+    const context = event.currentTarget.getContext('2d')
+    if (!context) return
+    const point = signaturePoint(event)
+    context.lineTo(point.x, point.y)
+    context.stroke()
+    signatureHasInk.current = true
+  }
+
+  function finishSignature(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!isDrawingSignature.current) return
+    isDrawingSignature.current = false
+    if (!signatureHasInk.current) {
+      setError('Draw your signature using a finger or mouse.')
+      return
+    }
+    const canvas = event.currentTarget
+    setSignatureDataUrl(canvas.toDataURL('image/png'))
+    setSignatureRevision((current) => current + 1)
+    setTermsAccepted(false)
+  }
 
   const update = (key: keyof FormValues, value: string) => {
     setForm((current) => ({ ...current, [key]: value }))
+    if (key === 'firstName' || key === 'lastName' || key === 'amount') resetContractSignature()
   }
 
   function selectTerm(term: RepaymentTerm) {
     const isWeekly = term === '1_week' || term === '2_weeks'
+    resetContractSignature()
     setForm((current) => ({
       ...current,
       term,
@@ -683,8 +971,12 @@ function ClientGateway() {
       setError(payoutError)
       return
     }
-    if (!selfie || !consent || !termsAccepted || !form.term) {
-      setError('Upload your selfie with ID, confirm identity consent, and complete the loan terms.')
+    if (!selfie || !consent || !form.term || !termsAccepted || !signatureDataUrl) {
+      setError('Upload your selfie with ID, confirm identity consent, and review and sign the loan contract.')
+      return
+    }
+    if (!quote || !hasCurrentContractPreview) {
+      setError('Generate and review the current loan contract preview before submitting.')
       return
     }
 
@@ -701,8 +993,28 @@ function ClientGateway() {
       ? `${clientId}/${crypto.randomUUID()}.${extensionForType[payoutQr.type]}`
       : null
     const uploadedPaths: Array<{ bucket: string; path: string }> = []
+    let contractUploaded = false
 
     try {
+      if (!quote || !hasCurrentContractPreview) {
+        throw new Error('Review the current loan contract preview before submitting.')
+      }
+      const signedContract = await createLoanContractPdf({
+        borrowerName: `${form.firstName.trim()} ${form.lastName.trim()}`,
+        principalCents: quote.principalCents,
+        term: form.term,
+        periodicRate: quote.periodicRate,
+        rateDescription: quote.rateDescription,
+        interestCents: quote.interestCents,
+        totalCents: quote.totalCents,
+        schedule: quote.schedule,
+        signatureDataUrl,
+      })
+      const contractPath = `${clientId}/${crypto.randomUUID()}.pdf`
+      const contractUpload = await supabase.storage.from('loan-contracts').upload(contractPath, signedContract, { contentType: 'application/pdf', upsert: false })
+      if (contractUpload.error) throw contractUpload.error
+      contractUploaded = true
+
       const selfieUpload = await supabase.storage.from('loan-documents').upload(selfiePath, selfie, { upsert: false })
       if (selfieUpload.error) throw selfieUpload.error
       uploadedPaths.push({ bucket: 'loan-documents', path: selfiePath })
@@ -713,7 +1025,7 @@ function ClientGateway() {
         uploadedPaths.push({ bucket: 'loan-payout-details', path: payoutQrPath })
       }
 
-      const application = await supabase.rpc('submit_loan_application_with_payout_details', {
+      const application = await supabase.rpc('submit_loan_application_with_contract', {
         p_client_id: clientId,
         p_first_name: form.firstName.trim(),
         p_last_name: form.lastName.trim(),
@@ -729,15 +1041,18 @@ function ClientGateway() {
         p_payment_day: null,
         p_purpose: form.purpose.trim(),
         p_terms_signer_name: null,
-        p_terms_version: applicationTermsVersion,
+        p_terms_version: 'application-v2',
         p_payout_provider: form.payoutProvider || null,
         p_payout_account_number: form.payoutAccountNumber.replace(/\D/g, '') || null,
         p_payout_qr_path: payoutQrPath,
+        p_total_interest_rate: quote.totalRate,
+        p_contract_path: contractPath,
       })
       if (application.error) throw application.error
       setSubmitted(true)
     } catch (cause) {
       let message = getErrorMessage(cause, 'Unable to submit your application. Please try again.')
+      if (contractUploaded) message += ' A private draft contract may remain for staff cleanup.'
       if (uploadedPaths.length > 0) {
         const cleanupResults = await Promise.all(uploadedPaths.map(({ bucket, path }) => supabase.storage.from(bucket).remove([path])))
         const cleanupError = cleanupResults.find((result) => result.error)?.error
@@ -766,8 +1081,8 @@ function ClientGateway() {
         return
       }
     }
-    if (step === 3 && !termsAccepted) {
-      setError('Accept the application terms before submitting.')
+    if (step === 3 && (!termsAccepted || !signatureDataUrl || !hasCurrentContractPreview)) {
+      setError('Preview the contract, draw your signature, and accept the loan terms before submitting.')
       return
     }
     if (step < 3) {
@@ -785,8 +1100,40 @@ function ClientGateway() {
     setPayoutQr(null)
     setConsent(false)
     setTermsAccepted(false)
+    setSignatureDataUrl('')
+    setSignatureRevision(0)
+    setCustomRate(false)
+    setCustomInterestRate('')
+    setContractPreviewFingerprint('')
+    setContractPreviewUrl('')
     setSubmitted(false)
     setError('')
+  }
+
+  async function previewContract() {
+    setError('')
+    if (!quote || !form.term) {
+      setError('Enter a valid amount and repayment period to preview the contract.')
+      return
+    }
+    try {
+      const preview = await createLoanContractPdf({
+        borrowerName: `${form.firstName.trim()} ${form.lastName.trim()}`.trim() || 'Applicant',
+        principalCents: quote.principalCents,
+        term: form.term,
+        periodicRate: quote.periodicRate,
+        rateDescription: quote.rateDescription,
+        interestCents: quote.interestCents,
+        totalCents: quote.totalCents,
+        schedule: quote.schedule,
+        signatureDataUrl: signatureDataUrl || undefined,
+      })
+      setContractPreviewUrl(URL.createObjectURL(preview))
+      setContractPreviewFingerprint(contractFingerprint)
+      setTermsAccepted(false)
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Unable to prepare the contract preview.'))
+    }
   }
 
   if (submitted) {
@@ -884,17 +1231,47 @@ function ClientGateway() {
                   </div>
                   <p className="privacy-note"><LockKeyhole size={14} /> Your payout details and QR image are stored privately and visible only to authorized staff.</p>
                 </section>
-                <div className="review-note"><ShieldCheck size={18} /><span>Your selected schedule is a preference. Staff confirm the interest rate and actual first payment date when the loan is approved and disbursed.</span></div>
+                <section className="loan-quote field-wide" aria-labelledby="quote-title">
+                  <h3 id="quote-title">Projected loan cost</h3>
+                  <p>{customRate
+                    ? 'Your custom rate applies to the full loan term.'
+                    : form.term
+                      ? `Standard rate: ${quote?.periodicRate ?? (form.term === '1_week' || form.term === '2_weeks' ? 10 : 20)}% per ${form.term === '1_week' || form.term === '2_weeks' ? 'week' : 'month'}, calculated as flat, non-compounding interest.`
+                      : 'Choose a repayment period to see the standard interest rate.'}</p>
+                  {customRate && <label className="field">Custom total interest rate for this loan (%)<input required type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onChange={(event) => { setCustomInterestRate(event.target.value); resetContractSignature() }} placeholder="e.g. 18" /></label>}
+                  <label className="field">Rate option<select value={customRate ? 'custom' : 'standard'} onChange={(event) => { setCustomRate(event.target.value === 'custom'); resetContractSignature() }}><option value="standard">Standard</option><option value="custom">Custom total rate</option></select></label>
+                  {quote ? (
+                    <>
+                      <div className="quote-values">
+                        <div><small>Interest for full term</small><strong>{formatCents(quote.interestCents)} ({quote.totalRate}%)</strong></div>
+                        <div><small>Total projected repayment</small><strong>{formatCents(quote.totalCents)}</strong></div>
+                      </div>
+                      <p className="field-hint">Projected installments (estimated from today; actual due dates begin after disbursement):</p>
+                      <ol className="quote-schedule">{quote.schedule.map((payment, index) => <li key={payment.dueDate}>Payment {index + 1}: {formatDateOnly(payment.dueDate)} — {formatCents(payment.amountCents)}</li>)}</ol>
+                    </>
+                  ) : <p className="field-hint">Enter a valid loan amount and interest rate to see the projected repayment.</p>}
+                </section>
                 <section className="application-terms field-wide" aria-labelledby="application-terms-title">
-                  <h3 id="application-terms-title">Application terms and conditions</h3>
-                  <ul>
-                    <li>I confirm the information and documents I provided are accurate and belong to me.</li>
-                    <li>I authorize E-Loan to use this information to review my application and contact me about it.</li>
-                    <li>Submitting an application does not guarantee approval. No interest rate, fees, or final loan agreement are set by this application.</li>
-                    <li>If approved, the rate, any fees, and final repayment schedule will be communicated separately. This application does not itself finalize a loan.</li>
-                  </ul>
-                  <label className="consent terms-acceptance"><input required type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I have read and agree to these application terms.</span></label>
-                  <p className="terms-disclosure">This checkbox records acceptance for application review only; it is not the final loan agreement.</p>
+                  <h3 id="application-terms-title">Review and sign the projected loan agreement</h3>
+                  <p className="terms-disclosure">Draw your signature, then review the PDF below before accepting it. Your application is still subject to approval. The dates are estimates; the loan term starts when funds are disbursed, and only the dates shift if disbursement is delayed.</p>
+                  <button className="button-secondary contract-preview-button" type="button" onClick={() => { void previewContract() }} disabled={!quote}>
+                    {hasCurrentContractPreview ? 'Refresh contract preview' : 'Generate contract PDF preview'}
+                  </button>
+                  {hasCurrentContractPreview && <ContractPdfPreview key={contractPreviewUrl} url={contractPreviewUrl} />}
+                  <label className="field signature-pad-field">Draw your signature with a finger or mouse<canvas
+                    ref={signatureCanvas}
+                    className="signature-canvas"
+                    width={900}
+                    height={200}
+                    aria-label="Draw your signature"
+                    onPointerDown={startSignature}
+                    onPointerMove={drawSignature}
+                    onPointerUp={finishSignature}
+                    onPointerCancel={finishSignature}
+                  /></label>
+                  <div className="signature-actions"><span>{signatureDataUrl ? 'Signature captured' : 'Signature required'}</span><button className="text-button" type="button" disabled={!signatureDataUrl} onClick={resetContractSignature}>Clear signature</button></div>
+                  <label className="consent terms-acceptance"><input required type="checkbox" checked={termsAccepted} disabled={!signatureDataUrl || !hasCurrentContractPreview} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I have reviewed the projected terms and electronically sign this agreement, subject to application approval.</span></label>
+                  <p className="privacy-note"><LockKeyhole size={14} /> Your signed agreement is stored privately and can be reviewed by authorized lending staff.</p>
                 </section>
               </div>
             )}
@@ -946,12 +1323,15 @@ function ClientLoanStatusCard({ loan }: { loan: ClientPortalLoan }) {
     return sum + (paid >= installment.amountCents ? 0n : installment.amountCents - paid)
   }, 0n)
   const today = localDateInputValue()
+  const statusLabel = loan.application_status === 'approved' && !loan.disbursed_at
+    ? 'approved — awaiting disbursement'
+    : loan.application_status === 'approved' ? loan.loan_status : loan.application_status
 
   return (
     <article className="client-loan-card">
       <header className="client-loan-heading">
         <div><p className="eyebrow">Loan reference</p><h2>{loan.loan_id}</h2></div>
-        <span className={`status-pill ${loan.application_status}`}>{loan.application_status === 'approved' ? loan.loan_status : loan.application_status}</span>
+        <span className={`status-pill ${loan.application_status}`}>{statusLabel}</span>
       </header>
       <p className="client-loan-greeting">Hello, {loan.client_name}</p>
       <div className="client-loan-summary">
@@ -961,7 +1341,7 @@ function ClientLoanStatusCard({ loan }: { loan: ClientPortalLoan }) {
           <>
             <div><small>Approved interest</small><strong>{rateLabel(loan.interest_rate)}</strong></div>
             <div><small>Payment schedule</small><strong>{paymentFrequencyLabel(loan.payment_frequency, loan.payment_day, loan.schedule_version)}</strong></div>
-            {loan.disbursed_at && <div><small>Expected total repayment</small><strong>{formatCents(totalCents)}</strong></div>}
+            <div><small>{loan.disbursed_at ? 'Total repayment' : 'Projected total repayment'}</small><strong>{formatCents(totalCents)}</strong></div>
             {loan.disbursed_at && <div><small>Remaining scheduled balance</small><strong>{formatCents(remainingTotal)}</strong></div>}
           </>
         )}
@@ -1288,7 +1668,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     for (let offset = 0; ; offset += pageSize) {
       const { data, error } = await supabase
         .from('loans')
-        .select('id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code, payment_frequency, payment_day, schedule_version, disbursed_at, disbursement_proof_path, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, payout_provider, payout_account_number, payout_qr_path, terms_signer_name, terms_version, terms_accepted_at, archived_at, status, created_at)')
+        .select('id, client_id, principal_amount, interest_rate, interest_basis, term_months, term_code, payment_frequency, payment_day, schedule_version, disbursed_at, disbursement_proof_path, contract_path, contract_signed_name, contract_signed_at, purpose, status, created_at, clients!inner(id, first_name, last_name, full_name, contact_number, email, address, valid_id_url, selfie_with_id_url, payout_provider, payout_account_number, payout_qr_path, terms_signer_name, terms_version, terms_accepted_at, archived_at, status, created_at)')
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
         .range(offset, offset + pageSize - 1)
@@ -1459,7 +1839,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       setPaymentsLoading(false)
       return
     }
-    const [idResult, selfieResult, payoutQrResult, disbursementProofResult, notesResult, paymentsResult] = await Promise.all([
+    const [idResult, selfieResult, payoutQrResult, disbursementProofResult, contractResult, notesResult, paymentsResult] = await Promise.all([
       application.clients.valid_id_url
         ? supabase.storage.from('loan-documents').createSignedUrl(application.clients.valid_id_url, 60)
         : Promise.resolve(null),
@@ -1471,6 +1851,9 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         : Promise.resolve(null),
       application.disbursement_proof_path
         ? supabase.storage.from('loan-disbursement-proofs').createSignedUrl(application.disbursement_proof_path, 600)
+        : Promise.resolve(null),
+      application.contract_path
+        ? supabase.storage.from('loan-contracts').createSignedUrl(application.contract_path, 600)
         : Promise.resolve(null),
       supabase
         .from('client_notes')
@@ -1484,7 +1867,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         .order('payment_date', { ascending: false }),
     ])
     if (requestId !== detailsRequest.current) return
-    const failedResult = idResult?.error ?? selfieResult?.error ?? payoutQrResult?.error ?? disbursementProofResult?.error
+    const failedResult = idResult?.error ?? selfieResult?.error ?? payoutQrResult?.error ?? disbursementProofResult?.error ?? contractResult?.error
     if (failedResult) setDocumentError(failedResult.message)
     else {
       setDocumentLinks({
@@ -1492,6 +1875,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         selfie: selfieResult?.data.signedUrl,
         payoutQr: payoutQrResult?.data.signedUrl,
         disbursementProof: disbursementProofResult?.data.signedUrl,
+        contract: contractResult?.data.signedUrl,
       })
     }
     if (notesResult.error) setNoteError(notesResult.error.message)
@@ -1525,107 +1909,81 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setPaymentsLoading(false)
   }
 
-  async function updateStatus(
-    status: Exclude<ClientStatus, 'pending'>,
-    interestRate?: string,
-    disbursedAt?: string,
-    disbursementProof?: File,
-  ): Promise<boolean> {
+  async function updateStatus(status: Exclude<ClientStatus, 'pending'>): Promise<boolean> {
     if (!supabase || !selected) return false
     const targetLoanId = selected.id
     const targetClientId = selected.client_id
     const requestId = detailsRequest.current
-    let normalizedRate: string | null = null
-    let proofPath: string | null = null
-    if (status === 'approved') {
-      try {
-        if (!interestRate || !disbursedAt || !parseDateOnly(disbursedAt)) {
-          throw new Error('Enter a total interest rate and disbursement date.')
-        }
-        if (!disbursementProof) {
-          throw new Error('Upload proof of loan disbursement before approving this application.')
-        }
-        if (!allowedPaymentProofTypes.includes(disbursementProof.type) || disbursementProof.size > maxFileSize) {
-          throw new Error('Choose a JPG, PNG, WEBP, or PDF disbursement proof smaller than 10 MB.')
-        }
-        normalizedRate = moneyToDecimal(interestRate)
-        if (decimalToCents(normalizedRate) > 99999n) {
-          throw new Error('Enter a total interest rate of 999.99% or less.')
-        }
-      } catch (cause) {
-        setActionError(getErrorMessage(cause, 'Check the interest rate and disbursement date.'))
-        return false
-      }
-    }
     setUpdating(true)
     setActionError('')
-    let uploadedProof = false
     try {
-      if (status === 'approved' && disbursementProof && normalizedRate && disbursedAt) {
-        const extensionByType: Record<string, string> = {
-          'image/jpeg': 'jpg',
-          'image/png': 'png',
-          'image/webp': 'webp',
-          'application/pdf': 'pdf',
-        }
-        proofPath = `${targetLoanId}/${crypto.randomUUID()}.${extensionByType[disbursementProof.type]}`
-        const upload = await supabase.storage.from('loan-disbursement-proofs').upload(proofPath, disbursementProof, { upsert: false })
-        if (upload.error) throw upload.error
-        uploadedProof = true
-        const approval = await supabase.rpc('approve_loan_application_with_disbursement_proof', {
-          p_loan_id: targetLoanId,
-          p_interest_rate: normalizedRate,
-          p_disbursed_at: disbursedAt,
-          p_disbursement_proof_path: proofPath,
-        })
-        if (approval.error) throw approval.error
-      } else {
-        const review = await supabase.rpc('review_loan_application', {
-          p_loan_id: targetLoanId,
-          p_client_status: status,
-          p_interest_rate: null,
-          p_disbursed_at: null,
-        })
-        if (review.error) throw review.error
-      }
+      const review = await supabase.rpc('review_loan_application', {
+        p_loan_id: targetLoanId,
+        p_client_status: status,
+        p_interest_rate: null,
+        p_disbursed_at: null,
+      })
+      if (review.error) throw review.error
 
       setApplications((current) => current.map((item) => item.client_id === targetClientId
-        ? {
-          ...item,
-          ...(status === 'approved' && normalizedRate && disbursedAt
-            ? { interest_rate: normalizedRate, interest_basis: 'total' as const, disbursed_at: disbursedAt, disbursement_proof_path: proofPath, status: 'active' as const }
-            : {}),
-          clients: { ...item.clients, status },
-        }
+        ? { ...item, clients: { ...item.clients, status } }
         : item))
       setSelected((current) => current?.id === targetLoanId
-        ? {
-          ...current,
-          ...(status === 'approved' && normalizedRate && disbursedAt
-            ? { interest_rate: normalizedRate, interest_basis: 'total' as const, disbursed_at: disbursedAt, disbursement_proof_path: proofPath, status: 'active' as const }
-            : {}),
-          clients: { ...current.clients, status },
-        }
+        ? { ...current, clients: { ...current.clients, status } }
         : current)
-      if (proofPath) {
-        try {
-          const signedProof = await supabase.storage.from('loan-disbursement-proofs').createSignedUrl(proofPath, 600)
-          if (requestId === detailsRequest.current && signedProof.error) setDocumentError(`Loan approved, but the proof link could not be opened: ${signedProof.error.message}`)
-          else if (signedProof.data?.signedUrl) {
-            if (requestId === detailsRequest.current) {
-              setDocumentLinks((current) => ({ ...(current ?? {}), disbursementProof: signedProof.data.signedUrl }))
-            }
-          }
-        } catch (cause) {
-          if (requestId === detailsRequest.current) {
-            setDocumentError(`Loan approved, but the proof link could not be opened: ${getErrorMessage(cause, 'Unknown storage error.')}`)
-          }
-        }
+      return true
+    } catch (cause) {
+      if (requestId === detailsRequest.current) setActionError(getErrorMessage(cause, 'Unable to update the application status.'))
+      return false
+    } finally {
+      setUpdating(false)
+    }
+  }
+
+  async function recordDisbursement(disbursedAt: string, proof: File): Promise<boolean> {
+    if (!supabase || !selected) return false
+    if (!parseDateOnly(disbursedAt) || !allowedPaymentProofTypes.includes(proof.type) || proof.size > maxFileSize) {
+      setActionError('Enter a valid disbursement date and choose a JPG, PNG, WEBP, or PDF proof smaller than 10 MB.')
+      return false
+    }
+
+    const targetLoanId = selected.id
+    const requestId = detailsRequest.current
+    const extensionByType: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'application/pdf': 'pdf',
+    }
+    const proofPath = `${targetLoanId}/${crypto.randomUUID()}.${extensionByType[proof.type]}`
+    setUpdating(true)
+    setActionError('')
+    let uploaded = false
+    try {
+      const upload = await supabase.storage.from('loan-disbursement-proofs').upload(proofPath, proof, { upsert: false })
+      if (upload.error) throw upload.error
+      uploaded = true
+      const result = await supabase.rpc('record_loan_disbursement', {
+        p_loan_id: targetLoanId,
+        p_disbursed_at: disbursedAt,
+        p_disbursement_proof_path: proofPath,
+      })
+      if (result.error) throw result.error
+      setApplications((current) => current.map((item) => item.id === targetLoanId
+        ? { ...item, disbursed_at: disbursedAt, disbursement_proof_path: proofPath, status: 'active' }
+        : item))
+      setSelected((current) => current?.id === targetLoanId
+        ? { ...current, disbursed_at: disbursedAt, disbursement_proof_path: proofPath, status: 'active' }
+        : current)
+      const signedProof = await supabase.storage.from('loan-disbursement-proofs').createSignedUrl(proofPath, 600)
+      if (signedProof.error) setDocumentError(`Disbursement recorded, but the proof link could not be opened: ${signedProof.error.message}`)
+      else if (signedProof.data?.signedUrl && requestId === detailsRequest.current) {
+        setDocumentLinks((current) => ({ ...(current ?? {}), disbursementProof: signedProof.data.signedUrl }))
       }
       return true
     } catch (cause) {
-      let message = getErrorMessage(cause, 'Unable to update the application status.')
-      if (uploadedProof && proofPath) {
+      let message = getErrorMessage(cause, 'Unable to record the disbursement.')
+      if (uploaded) {
         const cleanup = await supabase.storage.from('loan-disbursement-proofs').remove([proofPath])
         if (cleanup.error) message += ` The uploaded proof could not be removed: ${cleanup.error.message}`
       }
@@ -2004,7 +2362,8 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         actionError={actionError}
         updating={updating}
         onClose={() => setSelected(null)}
-        onStatusChange={(status, rate, date, proof) => updateStatus(status, rate, date, proof)}
+        onStatusChange={(status) => updateStatus(status)}
+        onRecordDisbursement={recordDisbursement}
         onAddNote={addClientNote}
         onRecordPayment={addScheduledPayment}
         onArchive={() => { void archiveClient() }}
@@ -2342,6 +2701,7 @@ function ApplicationDialog({
   updating,
   onClose,
   onStatusChange,
+  onRecordDisbursement,
   onAddNote,
   onRecordPayment,
   onArchive,
@@ -2362,17 +2722,17 @@ function ApplicationDialog({
   actionError: string
   updating: boolean
   onClose: () => void
-  onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string, disbursedAt?: string, disbursementProof?: File) => Promise<boolean>
+  onStatusChange: (status: Exclude<ClientStatus, 'pending'>) => Promise<boolean>
+  onRecordDisbursement: (disbursedAt: string, proof: File) => Promise<boolean>
   onAddNote: (note: string) => Promise<boolean>
   onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
   onArchive: () => void
   onRestore: () => void
 }) {
   const { clients: client } = application
-  const [interestRateInput, setInterestRateInput] = useState('')
   const [disbursedAtInput, setDisbursedAtInput] = useState(localDateInputValue())
   const [disbursementProof, setDisbursementProof] = useState<File | null>(null)
-  const [approvalError, setApprovalError] = useState('')
+  const [disbursementError, setDisbursementError] = useState('')
   const [invoiceError, setInvoiceError] = useState('')
   const [generatingInvoice, setGeneratingInvoice] = useState(false)
   const [noteDraft, setNoteDraft] = useState('')
@@ -2380,9 +2740,18 @@ function ApplicationDialog({
   const isArchived = client.archived_at !== null
   const isPending = client.status === 'pending' && !isArchived
   const hasDisbursementDate = client.status === 'approved' && application.disbursed_at !== null
-  const scheduleStart = isPending ? disbursedAtInput : application.disbursed_at ?? ''
-  const effectiveRate = isPending ? interestRateInput : hasDisbursementDate ? String(application.interest_rate) : ''
-  const effectiveInterestBasis = isPending ? 'total' : application.interest_basis
+  const awaitingDisbursement = client.status === 'approved' && application.disbursed_at === null && !isArchived
+  const scheduleStart = hasDisbursementDate ? application.disbursed_at ?? '' : isPending ? localDateInputValue() : disbursedAtInput
+  const defaultRate = application.term_code === '1_week' ? '10'
+    : application.term_code === '2_weeks' ? '20'
+      : application.term_code === '1_month' ? '20'
+        : application.term_code === '2_months' ? '40' : '0'
+  const effectiveRate = application.contract_path || decimalToCents(application.interest_rate) > 0n
+    ? String(application.interest_rate)
+    : defaultRate
+  const effectiveInterestBasis = application.contract_path || decimalToCents(application.interest_rate) > 0n
+    ? application.interest_basis
+    : 'total'
   const rateIsValid = /^\d{1,3}(?:\.\d{1,2})?$/.test(effectiveRate)
     && decimalToCents(effectiveRate) <= 99999n
   const interestCents = rateIsValid
@@ -2396,10 +2765,9 @@ function ApplicationDialog({
     : []
 
   useEffect(() => {
-    setInterestRateInput('')
     setDisbursedAtInput(application.disbursed_at ?? localDateInputValue())
     setDisbursementProof(null)
-    setApprovalError('')
+    setDisbursementError('')
     setInvoiceError('')
     setNoteDraft('')
   }, [application.id, application.disbursed_at])
@@ -2625,39 +2993,28 @@ function ApplicationDialog({
   }
 
   function chooseDisbursementProof(file: File | undefined) {
-    setApprovalError('')
+    setDisbursementError('')
     if (!file) {
       setDisbursementProof(null)
       return
     }
     if (!allowedPaymentProofTypes.includes(file.type) || file.size > maxFileSize) {
       setDisbursementProof(null)
-      setApprovalError('Choose a JPG, PNG, WEBP, or PDF proof smaller than 10 MB.')
+      setDisbursementError('Choose a JPG, PNG, WEBP, or PDF proof smaller than 10 MB.')
       return
     }
     setDisbursementProof(file)
   }
 
-  async function approveApplication() {
-    setApprovalError('')
-    try {
-      const normalizedRate = moneyToDecimal(interestRateInput)
-      if (decimalToCents(normalizedRate) > 99999n) {
-        throw new Error('Enter a total interest rate of 999.99% or less.')
-      }
-      if (!parseDateOnly(disbursedAtInput)) {
-        throw new Error('Enter a valid disbursement date.')
-      }
-      if (!disbursementProof) {
-        throw new Error('Upload proof of loan disbursement before approving this application.')
-      }
-      const approved = await onStatusChange('approved', normalizedRate, disbursedAtInput, disbursementProof)
-      if (approved) {
-        setDisbursementProof(null)
-        if (disbursementProofInput.current) disbursementProofInput.current.value = ''
-      }
-    } catch (cause) {
-      setApprovalError(getErrorMessage(cause, 'Check the interest rate and disbursement date.'))
+  async function submitDisbursement() {
+    setDisbursementError('')
+    if (!parseDateOnly(disbursedAtInput) || !disbursementProof) {
+      setDisbursementError('Enter the actual disbursement date and attach proof of funds sent.')
+      return
+    }
+    if (await onRecordDisbursement(disbursedAtInput, disbursementProof)) {
+      setDisbursementProof(null)
+      if (disbursementProofInput.current) disbursementProofInput.current.value = ''
     }
   }
 
@@ -2700,37 +3057,34 @@ function ApplicationDialog({
             </div>
             {!documents && !documentError && <p className="documents-loading">Loading private payout details…</p>}
           </section>
-          <section className="detail-section"><h3>Application terms acknowledgement</h3>{client.terms_accepted_at ? <div className="loan-summary projection-summary">{client.terms_signer_name && <div><small>Legacy typed signature</small><strong>{client.terms_signer_name}</strong></div>}{!client.terms_signer_name && <div><small>Acceptance method</small><strong>Checkbox</strong></div>}<div><small>Accepted</small><strong>{new Date(client.terms_accepted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div><div><small>Terms version</small><strong>{client.terms_version || 'Not recorded'}</strong></div></div> : <p className="calculation-note">No application terms acceptance was recorded for this application.</p>}</section>
+          <section className="detail-section"><h3>Signed loan contract</h3>{application.contract_signed_at ? <div className="loan-summary projection-summary"><div><small>Signature</small><strong>Drawn signature included in contract PDF</strong></div><div><small>Signed</small><strong>{new Date(application.contract_signed_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</strong></div></div> : <p className="calculation-note">{client.terms_accepted_at ? 'This is an older application; ask the applicant to submit a new application with a signed contract before approval.' : 'No signed contract was recorded.'}</p>}</section>
           <section className="detail-section">
-            <h3>{isPending ? 'Approval terms and projected return' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
-            {isPending ? (
-              <div className="approval-terms">
-                <label className="field">Total interest for this loan (%)<input required type="number" min="0" max="999.99" step="0.01" value={interestRateInput} onChange={(event) => { setInterestRateInput(event.target.value); setApprovalError('') }} /></label>
-                <label className="field">Actual disbursement date<input required type="date" value={disbursedAtInput} onChange={(event) => { setDisbursedAtInput(event.target.value); setApprovalError('') }} /></label>
-                <label className="field approval-proof-field">Proof of disbursement (JPG, PNG, WEBP, PDF)<input ref={disbursementProofInput} required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseDisbursementProof(event.target.files?.[0])} />{disbursementProof && <small className="payment-proof-name">{disbursementProof.name}</small>}<small>This private receipt is required to approve and record the funds sent.</small></label>
-              </div>
-            ) : hasDisbursementDate ? (
+            <h3>{isPending ? 'Signed projected loan terms' : awaitingDisbursement ? 'Approved — awaiting disbursement' : hasDisbursementDate ? 'Loan projection' : 'Loan status'}</h3>
+            {hasDisbursementDate ? (
               <div className="loan-summary projection-summary">
-                <div><small>{application.interest_basis === 'total' ? 'Total loan interest' : 'Legacy monthly rate'}</small><strong>{rateLabel(application.interest_rate)}</strong></div>
+                <div><small>Total loan interest</small><strong>{rateLabel(effectiveRate)}</strong></div>
                 <div><small>Disbursed on</small><strong>{application.disbursed_at ? formatDateOnly(application.disbursed_at) : 'Not recorded'}</strong></div>
               </div>
-            ) : <p className="calculation-note">{isArchived
+            ) : isArchived || client.status === 'rejected' ? <p className="calculation-note">{isArchived
               ? 'This applicant is archived. The application and its notes are retained in History.'
-              : client.status === 'approved'
-                ? 'No disbursement date is recorded, so no return or payment schedule is included.'
-                : 'This application was not approved; no repayment schedule was created.'}</p>}
+              : 'This application was not approved; no repayment schedule was created.'}</p> : null}
+            {awaitingDisbursement && (
+              <div className="approval-terms">
+                <label className="field">Actual disbursement date<input required type="date" value={disbursedAtInput} onChange={(event) => { setDisbursedAtInput(event.target.value); setDisbursementError('') }} /></label>
+                <label className="field approval-proof-field">Proof of disbursement (JPG, PNG, WEBP, PDF)<input ref={disbursementProofInput} required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseDisbursementProof(event.target.files?.[0])} />{disbursementProof && <small className="payment-proof-name">{disbursementProof.name}</small>}<small>Upload this after funds have actually been sent.</small></label>
+                {disbursementError && <p className="form-error" role="alert">{disbursementError}</p>}
+                <button className="button-primary" type="button" disabled={updating || !disbursementProof} onClick={() => { void submitDisbursement() }}>{updating ? 'Saving…' : 'Record disbursement'}<Check size={15} /></button>
+              </div>
+            )}
             {interestCents !== null && totalReturnCents !== null && (
               <>
                 <div className="return-preview">
                   <div><small>Projected interest</small><strong>{formatCents(interestCents)}</strong></div>
                   <div><small>Expected total repayment</small><strong>{formatCents(totalReturnCents)}</strong></div>
                 </div>
-                <p className="calculation-note">{effectiveInterestBasis === 'total'
-                  ? 'Flat, non-compounding interest calculated once on the original principal for the full loan term.'
-                  : 'Legacy loan calculation: flat, non-compounding monthly interest on original principal; week terms prorate using a 30-day month.'} Schedule starts after disbursement; projections exclude fees and collections.</p>
+                <p className="calculation-note">Flat, non-compounding interest on the original principal. Projected dates are estimates; the term starts when funds are disbursed. Schedule excludes fees and collections.</p>
               </>
             )}
-            {approvalError && <p className="form-error" role="alert">{approvalError}</p>}
             {actionError && <p className="form-error" role="alert">{actionError}</p>}
             {schedule.length > 0 ? (
               <>
@@ -2748,7 +3102,7 @@ function ApplicationDialog({
                   />)}</ol>
                 </details>
               </>
-            ) : isPending && <p className="calculation-note">{!rateIsValid ? 'Enter the total interest percentage for this loan to preview the payment schedule.' : 'Enter a valid disbursement date to preview the payment schedule.'}</p>}
+            ) : (isPending || awaitingDisbursement) && <p className="calculation-note">{!rateIsValid ? 'The signed application does not contain a valid interest rate.' : 'The schedule dates shown are projections until the funds are disbursed.'}</p>}
           </section>
           <section className="detail-section"><h3>Identity documents</h3><div className="document-list">
             {documents && <>
@@ -2757,6 +3111,7 @@ function ApplicationDialog({
             </>}
             {!documents && (documentError ? <p className="document-error" role="alert">{documentError}</p> : <p className="documents-loading">Loading private documents…</p>)}
             {documents?.disbursementProof && <a href={documents.disbursementProof} target="_blank" rel="noreferrer"><FileImage size={17} /><span><b>Proof of loan disbursement</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
+            {documents?.contract && <a href={documents.contract} target="_blank" rel="noreferrer"><FileCheck2 size={17} /><span><b>View signed loan contract</b><small>Private, time-limited access</small></span><ArrowDownToLine size={16} /></a>}
             {hasDisbursementDate && !application.disbursement_proof_path && <p className="documents-loading">No disbursement proof was saved for this loan.</p>}
           </div></section>
         </div>
@@ -2777,7 +3132,7 @@ function ApplicationDialog({
                 </div>
               )}
             </div>
-            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !disbursementProof} onClick={() => { void approveApplication() }}>{updating ? 'Saving…' : 'Approve & start loan'}<Check size={15} /></button></div>}
+            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !application.contract_path} onClick={() => { void onStatusChange('approved') }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
           </div>
         </footer>
       </section>

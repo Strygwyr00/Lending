@@ -96,8 +96,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .consent input { width: 15px; height: 15px; flex: 0 0 15px; margin: 1px 0 0; accent-color: var(--green); }
 .application-terms { padding: 16px; border: 1px solid #e3e9df; border-radius: 8px; background: #fbfcfa; }
 .application-terms h3 { margin: 0; color: #42584a; font-size: 12px; }
-.application-terms ul { margin: 11px 0 0; padding-left: 18px; color: #6d796f; font-size: 10px; line-height: 1.65; }
-.application-terms li + li { margin-top: 6px; }
+.application-terms > p { margin: 10px 0; color: #6d796f; font-size: 10px; line-height: 1.6; }
+.loan-quote { padding: 16px; border: 1px solid #e3e9df; border-radius: 8px; background: #f5f8f2; }
+.loan-quote h3 { margin: 0 0 8px; color: #42584a; font-size: 12px; }
+.loan-quote > p { margin: 8px 0; color: #6d796f; font-size: 10px; line-height: 1.6; }
+.loan-quote .field { margin-top: 10px; }
+.quote-values { margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.quote-values > div { display: grid; gap: 5px; }
+.quote-values small { color: #879287; font-size: 8px; }
+.quote-values strong { color: #3e5846; font-size: 14px; font-weight: 600; }
+.quote-schedule { margin: 6px 0 0; padding-left: 18px; color: #526357; font-size: 10px; line-height: 1.7; }
+.contract-preview-button { margin: 8px 0 12px; }
+.contract-preview-frame { width: 100%; height: 440px; overflow: auto; border: 1px solid #dfe6dc; border-radius: 6px; background: #edf0ed; }
+.contract-preview-pages { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-bottom: 1px solid #dfe6dc; background: #fff; color: #526357; font-size: 10px; }
+.contract-preview-pages .text-button { padding: 4px; font-size: 10px; }
+.contract-preview-status { margin: 14px; color: #526357; font-size: 11px; }
+.contract-preview-error { margin: 14px; color: #8b3d34; font-size: 11px; }
+.contract-preview-error a { color: inherit; text-decoration: underline; }
+.contract-preview-canvas { display: block; max-width: 100%; height: auto; margin: 14px auto; background: #fff; box-shadow: 0 2px 8px #24372d26; }
+.signature-pad-field { margin-top: 14px; }
+.signature-canvas { width: 100%; height: auto; aspect-ratio: 4.5 / 1; border: 1px solid #cbd6ca; border-radius: 6px; background: #fff; cursor: crosshair; touch-action: none; }
+.signature-actions { display: flex; justify-content: space-between; align-items: center; color: #829087; font-size: 9px; }
 .terms-acceptance { margin-top: 13px; color: #526357; font-weight: 600; }
 .terms-disclosure { margin: 10px 0 0; color: #879287; font-size: 9px; line-height: 1.5; }
 .privacy-note { display: flex; align-items: center; gap: 7px; margin-top: 17px; color: #829087; font-size: 9px; }
