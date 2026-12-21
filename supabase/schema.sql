@@ -188,20 +188,18 @@ alter table public.clients
   add constraint clients_payout_details_check
     check (
       (
-        (payout_provider is null and payout_account_number is null)
-        or (
-          payout_provider in ('GCash', 'Maya')
-          and payout_account_number ~ '^09[0-9]{9}$'
-        )
+        payout_provider is null
+        and payout_account_number is null
+        and payout_qr_path is null
+      )
+      or (
+        payout_provider in ('GCash', 'Maya', 'Bank QR Code')
+        and payout_account_number is null
+        and payout_qr_path is not null
       )
       and (
         payout_qr_path is null
         or payout_qr_path ~ '^[0-9a-fA-F-]{36}/[0-9a-fA-F-]{36}\.(jpg|png|webp)$'
-      )
-      and (
-        (payout_provider is null and payout_account_number is null)
-        or payout_qr_path is not null
-        or payout_account_number is not null
       )
     );
 
@@ -608,14 +606,14 @@ begin
      and p_payment_frequency is distinct from 'every_15_days' then
     raise exception 'Monthly repayment periods require payments every 15 days.';
   end if;
-  if (p_payout_provider is null) <> (p_payout_account_number is null) then
-    raise exception 'Choose a GCash/Maya provider and enter its mobile number together.';
+  if p_payout_provider is null or p_payout_provider not in ('GCash', 'Maya', 'Bank QR Code') then
+    raise exception 'Choose GCash, Maya, or Bank QR Code as the payout method.';
   end if;
-  if p_payout_provider is not null and p_payout_provider not in ('GCash', 'Maya') then
-    raise exception 'Choose GCash or Maya as the payout provider.';
+  if p_payout_account_number is not null then
+    raise exception 'Payout account numbers are not accepted. Upload a payout QR code.';
   end if;
-  if p_payout_account_number is not null and p_payout_account_number !~ '^09[0-9]{9}$' then
-    raise exception 'Enter an 11-digit GCash/Maya number starting with 09.';
+  if p_payout_qr_path is null then
+    raise exception 'Upload a payout QR code.';
   end if;
   if p_payout_qr_path is not null
      and p_payout_qr_path !~ ('^' || p_client_id::text || '/[0-9a-fA-F-]{36}\.(jpg|png|webp)$') then

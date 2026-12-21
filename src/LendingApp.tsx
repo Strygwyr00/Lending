@@ -105,7 +105,6 @@ type FormValues = {
   paymentFrequency: PaymentFrequency
   purpose: string
   payoutProvider: PayoutProvider | ''
-  payoutAccountNumber: string
 }
 
 type ScheduledPayment = {
@@ -190,7 +189,6 @@ const initialForm: FormValues = {
   paymentFrequency: 'every_15_days',
   purpose: '',
   payoutProvider: '',
-  payoutAccountNumber: '',
 }
 
 const allowedSelfieTypes = ['image/jpeg', 'image/png', 'image/webp']
@@ -1108,15 +1106,11 @@ function ClientGateway() {
   }
 
   function payoutDetailsError() {
-    const hasNumber = form.payoutAccountNumber.replace(/\D/g, '').length > 0
-    if (form.payoutProvider === 'Bank QR Code') {
-      return payoutQr ? '' : 'Upload a bank QR code when Bank QR Code is selected.'
+    if (!form.payoutProvider) {
+      return 'Choose GCash, Maya, or Bank QR Code as the payout method.'
     }
-    if ((hasNumber || form.payoutProvider) && (!form.payoutProvider || !isValidPhilippineContactNumber(form.payoutAccountNumber))) {
-      return 'Choose GCash or Maya and enter a valid 11-digit number starting with 09.'
-    }
-    if (!payoutQr && !hasNumber) {
-      return 'Add a GCash/Maya QR image or an e-wallet provider and mobile number.'
+    if (!payoutQr) {
+      return `Upload a ${form.payoutProvider === 'GCash' ? 'GCash' : form.payoutProvider === 'Maya' ? 'Maya' : 'bank'} QR code.`
     }
     return ''
   }
@@ -1210,7 +1204,7 @@ function ClientGateway() {
         p_terms_signer_name: null,
         p_terms_version: 'application-v2',
         p_payout_provider: form.payoutProvider || null,
-        p_payout_account_number: form.payoutProvider === 'Bank QR Code' ? null : form.payoutAccountNumber.replace(/\D/g, '') || null,
+        p_payout_account_number: null,
         p_payout_qr_path: payoutQrPath,
         p_total_interest_rate: quote.totalRate,
         p_contract_path: contractPath,
@@ -1395,10 +1389,9 @@ function ClientGateway() {
                 <label className="field field-wide">What will you use this loan for?<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="Tell us briefly how you plan to use the loan" maxLength={500} /></label>
                 <section className="payout-details field-wide" aria-labelledby="payout-details-title">
                   <h3 id="payout-details-title">How would you like to receive the loan?</h3>
-                  <p>Choose GCash or Maya and enter your mobile number, or choose Bank QR Code and upload your QR image.</p>
+                  <p>Choose GCash, Maya, or Bank QR Code, then upload the matching QR image.</p>
                   <div className="form-grid payout-details-grid">
-                            <label className="field">Payout method<select value={form.payoutProvider} onChange={(event) => { update('payoutProvider', event.target.value); if (event.target.value === 'Bank QR Code') update('payoutAccountNumber', '') }}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="Bank QR Code">Bank QR Code</option></select></label>
-                            {form.payoutProvider !== 'Bank QR Code' && <label className="field">{form.payoutProvider === 'Maya' ? 'Maya mobile number' : 'GCash/Maya mobile number'}<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
+                    <label className="field field-wide">Payout method<select value={form.payoutProvider} onChange={(event) => update('payoutProvider', event.target.value)}><option value="" disabled>Select payout method</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="Bank QR Code">Bank QR Code</option></select></label>
                     <label className="upload-card payout-qr-upload field-wide">
                       <span className="upload-icon"><FileImage size={20} /></span>
                       <span className="upload-title">
@@ -1406,11 +1399,13 @@ function ClientGateway() {
                           ? 'GCash QR Code'
                           : form.payoutProvider === 'Maya'
                             ? 'Maya QR Code'
-                            : 'Bank QR Code'}
-                        <i>{form.payoutProvider === 'Bank QR Code' ? 'Required' : 'Optional'}</i>
+                            : form.payoutProvider === 'Bank QR Code'
+                              ? 'Bank QR Code'
+                              : 'Upload QR Code'}
+                        <i>Required</i>
                       </span>
                       <span className="upload-description">{payoutQr ? payoutQr.name : 'JPG, PNG, or WEBP · up to 10 MB'}</span>
-                      <input required={form.payoutProvider === 'Bank QR Code'} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
+                      <input required type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
                       <span className="upload-action">{payoutQr
                         ? 'Choose a different image'
                         : form.payoutProvider === 'GCash'
@@ -3509,9 +3504,7 @@ function ApplicationDialog({
           <section className="detail-section">
             <h3>Loan payout details</h3>
             <div className="loan-summary projection-summary">
-              {client.payout_provider && client.payout_account_number
-                ? <div><small>{client.payout_provider} mobile number</small><strong>{displayContactNumber(client.payout_account_number)}</strong></div>
-                : <div><small>Mobile payout number</small><strong>Not provided</strong></div>}
+              <div><small>Payout method</small><strong>{client.payout_provider || 'Not provided'}</strong></div>
               <div><small>QR image</small><strong>{hasPayoutQr ? 'Provided' : 'Not provided'}</strong></div>
             </div>
             {!currentDocuments && !documentError && <p className="documents-loading">Loading private payout details…</p>}
