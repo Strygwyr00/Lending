@@ -1376,12 +1376,12 @@ function ClientGateway() {
 
             {step === 3 && (
               <div className="form-grid">
-                <label className="field">How much do you need?<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
+                <label className="field">How much do you need?<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
                 <div className="field repayment-field">
                   <div className="repayment-term-control">
                     <label>
                       <span>{form.termUnit === 'weeks' ? 'How many weeks?' : 'How many months?'}</span>
-                      <input required type="number" min="1" max={form.termUnit === 'weeks' ? 52 : 24} step="1" value={form.termCount} onChange={(event) => updateRepaymentTerm(event.target.value, form.termUnit)} />
+                      <input required type="number" min="1" max={form.termUnit === 'weeks' ? 52 : 24} step="1" value={form.termCount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => updateRepaymentTerm(event.target.value, form.termUnit)} />
                     </label>
                     <label>
                       <span>Repayment time</span>
@@ -3125,7 +3125,7 @@ function ScheduledPaymentItem({
             <button type="button" onClick={() => { void viewOwnerPaymentQr('GoTyme') }}><QrCode size={13} /> View GoTyme</button>
           </div>
           <div className="payment-entry-grid">
-            <label className="field">Actual payment amount<div className="payment-amount-input"><span aria-hidden="true">₱</span><input required inputMode="decimal" type="number" min={centsToInput(remainingCents)} max={centsToInput(remainingLoanCents)} step="0.01" value={amount} onChange={(event) => { setAmount(event.target.value); setError('') }} /></div></label>
+            <label className="field">Actual payment amount<div className="payment-amount-input"><span aria-hidden="true">₱</span><input required inputMode="decimal" type="number" min={centsToInput(remainingCents)} max={centsToInput(remainingLoanCents)} step="0.01" value={amount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => { setAmount(event.target.value); setError('') }} /></div></label>
             <label className="field">Payment date<input required type="date" value={paymentDate} onChange={(event) => { setPaymentDate(event.target.value); setError('') }} /></label>
           </div>
           <label className="field payment-proof-field">Payment proof (JPG, PNG, WEBP, PDF)<input ref={proofInput} required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseProof(event.target.files?.[0])} /></label>
