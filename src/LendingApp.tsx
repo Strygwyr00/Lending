@@ -33,10 +33,10 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { clientPortalSupabase, supabase } from './lib/supabase'
 
 type ClientStatus = 'pending' | 'approved' | 'rejected'
-type RepaymentTerm = '1_week' | '2_weeks' | '1_month' | '2_months'
+type RepaymentTerm = `${number}_week` | `${number}_weeks` | `${number}_month` | `${number}_months`
 type InterestBasis = 'monthly' | 'total'
 type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
-type PayoutProvider = 'GCash' | 'Maya'
+type PayoutProvider = 'GCash' | 'Maya' | 'QR Code'
 type ScheduleVersion = 'legacy' | 'fixed-interval-v1' | 'fixed-interval-v2'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'Commission' | 'History'
@@ -100,6 +100,8 @@ type FormValues = {
   address: string
   amount: string
   term: RepaymentTerm | ''
+  termCount: string
+  termUnit: 'weeks' | 'months'
   paymentFrequency: PaymentFrequency
   purpose: string
   payoutProvider: PayoutProvider | ''
@@ -183,6 +185,8 @@ const initialForm: FormValues = {
   address: '',
   amount: '',
   term: '',
+  termCount: '1',
+  termUnit: 'weeks',
   paymentFrequency: 'every_15_days',
   purpose: '',
   payoutProvider: '',
@@ -387,7 +391,7 @@ function calculateInterestCents(
   interestBasis: InterestBasis = 'monthly',
 ) {
   const termDays = interestBasis === 'monthly'
-    ? termCode === '1_week' ? 7 : termCode === '2_weeks' ? 14 : null
+    ? isWeeklyTerm(termCode) ? termCountValue(termCode as RepaymentTerm) * 7 : null
     : null
   const numerator = decimalToCents(principal) * decimalToCents(interestRate) * BigInt(
     interestBasis === 'total' ? 1 : termDays ?? termMonths,
@@ -453,18 +457,37 @@ function addMonthsClamped(date: Date, months: number) {
 }
 
 function termMonthsValue(termCode: RepaymentTerm) {
-  return termCode === '2_months' ? 2 : 1
+  const match = /^(\d+)_(weeks?|months?)$/.exec(termCode)
+  if (!match) return 1
+  return match[2].startsWith('month') ? Number(match[1]) : 1
 }
 
 function isRepaymentTerm(value: string): value is RepaymentTerm {
-  return value === '1_week' || value === '2_weeks' || value === '1_month' || value === '2_months'
+  const match = /^(\d+)_(weeks?|months?)$/.exec(value)
+  if (!match) return false
+  const count = Number(match[1])
+  const unit = match[2]
+  return unit.startsWith('week') ? count >= 1 && count <= 52 : count >= 1 && count <= 24
+}
+
+function termCountValue(termCode: RepaymentTerm) {
+  const match = /^(\d+)_(weeks?|months?)$/.exec(termCode)
+  return match ? Number(match[1]) : 1
+}
+
+function isWeeklyTerm(termCode: RepaymentTerm | null) {
+  return Boolean(termCode && /_weeks?$/.test(termCode))
 }
 
 function termLabel(termCode: RepaymentTerm | null, termMonths: number) {
-  if (termCode === '1_week') return '1 week'
-  if (termCode === '2_weeks') return '2 weeks'
-  if (termCode === '1_month') return '1 month'
-  if (termCode === '2_months') return '2 months'
+  if (termCode) {
+    const match = /^(\d+)_(weeks?|months?)$/.exec(termCode)
+    if (match) {
+      const count = Number(match[1])
+      const unit = match[2].startsWith('week') ? 'week' : 'month'
+      return `${count} ${unit}${count === 1 ? '' : 's'}`
+    }
+  }
   return `${termMonths} ${termMonths === 1 ? 'month' : 'months'}`
 }
 
@@ -480,9 +503,9 @@ function createPaymentSchedule(
   const start = parseDateOnly(disbursedAt)
   if (!start) return []
   if (scheduleVersion === 'fixed-interval-v2') {
-    const isWeekly = termCode === '1_week' || termCode === '2_weeks'
-    const intervalDays = termCode === '1_week' ? 7 : termCode === '2_weeks' ? 14 : 15
-    const installmentCount = isWeekly ? 1 : termMonths * 2
+    const isWeekly = isWeeklyTerm(termCode)
+    const intervalDays = isWeekly ? 7 : 15
+    const installmentCount = isWeekly ? termCountValue(termCode as RepaymentTerm) : termMonths * 2
     if (installmentCount < 1) return []
     const count = BigInt(installmentCount)
     const baseCents = totalCents / count
@@ -493,11 +516,10 @@ function createPaymentSchedule(
     }))
   }
   if (scheduleVersion === 'fixed-interval-v1') {
-    const intervalDays = termCode === '1_week' ? 7
-      : termCode === '2_weeks' ? 14
-        : frequency === 'every_15_days' ? 15 : 30
-    const installmentCount = termCode === '1_week' || termCode === '2_weeks'
-      ? 1
+    const isWeekly = isWeeklyTerm(termCode)
+    const intervalDays = isWeekly ? 7 : frequency === 'every_15_days' ? 15 : 30
+    const installmentCount = isWeekly
+      ? termCountValue(termCode as RepaymentTerm)
       : termMonths * (frequency === 'every_15_days' ? 2 : 1)
     if (installmentCount < 1) return []
     const count = BigInt(installmentCount)
@@ -508,13 +530,11 @@ function createPaymentSchedule(
       amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
     }))
   }
-  const termDays = termCode === '1_week'
-    ? 7
-    : termCode === '2_weeks'
-      ? 14
-      : frequency === 'every_15_days'
-        ? termCode === '1_month' ? 30 : termCode === '2_months' ? 60 : null
-        : null
+  const termDays = isWeeklyTerm(termCode)
+    ? termCountValue(termCode as RepaymentTerm) * 7
+    : frequency === 'every_15_days'
+      ? termMonths * 30
+      : null
   const maturity = termDays === null
     ? addMonthsClamped(start, termMonths)
     : new Date(start.getTime() + termDays * 86400000)
@@ -921,9 +941,9 @@ function ClientGateway() {
     try {
       const principalCents = decimalToCents(moneyToDecimal(form.amount))
       if (principalCents < 100000n) return null
-      const isWeekly = form.term === '1_week' || form.term === '2_weeks'
+      const isWeekly = isWeeklyTerm(form.term)
       const periodicRate = isWeekly ? 10 : 20
-      const periods = form.term === '2_weeks' || form.term === '2_months' ? 2 : 1
+      const periods = termCountValue(form.term)
       const totalRate = customRate
         ? moneyToDecimal(customInterestRate)
         : moneyToDecimal(String(periodicRate * periods))
@@ -1032,15 +1052,19 @@ function ClientGateway() {
     if (key === 'firstName' || key === 'lastName' || key === 'amount') resetContractSignature()
   }
 
-  function selectTerm(term: RepaymentTerm) {
-    const isWeekly = term === '1_week' || term === '2_weeks'
+  function updateRepaymentTerm(countText: string, unit: 'weeks' | 'months') {
     resetContractSignature()
+    const count = Number(countText)
+    const max = unit === 'weeks' ? 52 : 24
+    const validCount = Number.isInteger(count) && count >= 1 && count <= max
     setForm((current) => ({
       ...current,
-      term,
-      paymentFrequency: isWeekly
-        ? 'weekly'
-        : 'every_15_days',
+      termCount: countText,
+      termUnit: unit,
+      term: validCount
+        ? `${count}_${unit}` as RepaymentTerm
+        : '',
+      paymentFrequency: unit === 'weeks' ? 'weekly' : 'every_15_days',
     }))
   }
 
@@ -1085,6 +1109,9 @@ function ClientGateway() {
 
   function payoutDetailsError() {
     const hasNumber = form.payoutAccountNumber.replace(/\D/g, '').length > 0
+    if (form.payoutProvider === 'QR Code') {
+      return payoutQr ? '' : 'Upload a QR code when QR Code is selected.'
+    }
     if ((hasNumber || form.payoutProvider) && (!form.payoutProvider || !isValidPhilippineContactNumber(form.payoutAccountNumber))) {
       return 'Choose GCash or Maya and enter a valid 11-digit number starting with 09.'
     }
@@ -1183,7 +1210,7 @@ function ClientGateway() {
         p_terms_signer_name: null,
         p_terms_version: 'application-v2',
         p_payout_provider: form.payoutProvider || null,
-        p_payout_account_number: form.payoutAccountNumber.replace(/\D/g, '') || null,
+        p_payout_account_number: form.payoutProvider === 'QR Code' ? null : form.payoutAccountNumber.replace(/\D/g, '') || null,
         p_payout_qr_path: payoutQrPath,
         p_total_interest_rate: quote.totalRate,
         p_contract_path: contractPath,
@@ -1300,7 +1327,7 @@ function ClientGateway() {
         <aside className="application-intro">
           <div className="intro-content">
             <p className="eyebrow">A more thoughtful way to borrow</p>
-            <h1>Make room for what matters.</h1>
+            <h1>Make room for what really matters.</h1>
             <p>Tell us a little about yourself and what you need. Our team will review your request and get back to you personally.</p>
             <div className="trust-list">
               <span><ShieldCheck size={17} /> Your documents stay private</span>
@@ -1349,22 +1376,35 @@ function ClientGateway() {
             {step === 3 && (
               <div className="form-grid">
                 <label className="field">Amount requested<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
-                <label className="field">Repayment period<select required value={form.term} onChange={(event) => { if (isRepaymentTerm(event.target.value)) selectTerm(event.target.value) }}><option value="" disabled>Select a term</option><option value="1_week">1 week</option><option value="2_weeks">2 weeks</option><option value="1_month">1 month</option><option value="2_months">2 months</option></select></label>
-                {(form.term === '1_week' || form.term === '2_weeks')
-                  ? <div className="review-note"><ShieldCheck size={18} /><span>Your full repayment is due once, at the end of the {form.term === '1_week' ? '7-day' : '14-day'} loan term.</span></div>
-                  : form.term && <div className="review-note"><ShieldCheck size={18} /><span>Monthly repayments are due every 15 days.</span></div>}
+                <div className="field field-wide">
+                  <span>Repayment period</span>
+                  <div className="repayment-term-control">
+                    <label>
+                      <span>Number</span>
+                      <input required type="number" min="1" max={form.termUnit === 'weeks' ? 52 : 24} step="1" value={form.termCount} onChange={(event) => updateRepaymentTerm(event.target.value, form.termUnit)} />
+                    </label>
+                    <label>
+                      <span>Payment schedule</span>
+                      <select value={form.termUnit} onChange={(event) => updateRepaymentTerm(form.termCount, event.target.value === 'months' ? 'months' : 'weeks')}>
+                        <option value="weeks">Weeks (weekly)</option>
+                        <option value="months">Months (every 15 days)</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                {form.term && <div className="review-note"><ShieldCheck size={18} /><span>{isWeeklyTerm(form.term) ? `Repay weekly in ${termCountValue(form.term)} installment${termCountValue(form.term) === 1 ? '' : 's'}.` : `Repay every 15 days over ${termCountValue(form.term)} month${termCountValue(form.term) === 1 ? '' : 's'}.`}</span></div>}
                 <label className="field field-wide">Purpose of loan<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="A brief note about what the loan will help you with" maxLength={500} /></label>
                 <section className="payout-details field-wide" aria-labelledby="payout-details-title">
                   <h3 id="payout-details-title">Where should we send approved loan funds?</h3>
-                  <p>Provide a GCash/Maya QR image, or enter your e-wallet provider and mobile number. You may provide both.</p>
+                  <p>Choose GCash or Maya with a mobile number, or choose QR Code and upload only a QR image.</p>
                   <div className="form-grid payout-details-grid">
-                            <label className="field">E-wallet provider<select value={form.payoutProvider} onChange={(event) => update('payoutProvider', event.target.value)}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option></select></label>
-                            <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>
+                            <label className="field">Payout method<select value={form.payoutProvider} onChange={(event) => { update('payoutProvider', event.target.value); if (event.target.value === 'QR Code') update('payoutAccountNumber', '') }}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="QR Code">QR Code</option></select></label>
+                            {form.payoutProvider !== 'QR Code' && <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
                     <label className="upload-card payout-qr-upload field-wide">
                       <span className="upload-icon"><FileImage size={20} /></span>
-                      <span className="upload-title">E-wallet QR image <i>Optional</i></span>
+                      <span className="upload-title">E-wallet QR image <i>{form.payoutProvider === 'QR Code' ? 'Required' : 'Optional'}</i></span>
                       <span className="upload-description">{payoutQr ? payoutQr.name : 'JPG, PNG, or WEBP · up to 10 MB'}</span>
-                      <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
+                      <input required={form.payoutProvider === 'QR Code'} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
                       <span className="upload-action">{payoutQr ? 'Choose a different image' : 'Choose QR image'}</span>
                     </label>
                   </div>
@@ -1375,7 +1415,7 @@ function ClientGateway() {
                   <p>{customRate
                     ? 'Your custom rate applies to the full loan term.'
                     : form.term
-                      ? `Standard rate: ${quote?.periodicRate ?? (form.term === '1_week' || form.term === '2_weeks' ? 10 : 20)}% per ${form.term === '1_week' || form.term === '2_weeks' ? 'week' : 'month'}, calculated as flat, non-compounding interest.`
+                      ? `Standard rate: ${quote?.periodicRate ?? (isWeeklyTerm(form.term) ? 10 : 20)}% per ${isWeeklyTerm(form.term) ? 'week' : 'month'}, calculated as flat, non-compounding interest.`
                       : 'Choose a repayment period to see the standard interest rate.'}</p>
                   {customRate && <label className="field">Custom total interest rate for this loan (%)<input required type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onChange={(event) => { setCustomInterestRate(event.target.value); resetContractSignature() }} placeholder="e.g. 18" /></label>}
                   <label className="field">Rate option<select value={customRate ? 'custom' : 'standard'} onChange={(event) => { setCustomRate(event.target.value === 'custom'); resetContractSignature() }}><option value="standard">Standard</option><option value="custom">Custom total rate</option></select></label>
