@@ -1623,7 +1623,7 @@ function ClientLoanStatusCard({ loan }: { loan: ClientPortalLoan }) {
 function ClientStatusPortal() {
   const [contact, setContact] = useState('')
   const [recipient, setRecipient] = useState('')
-  const [channel, setChannel] = useState<'email' | 'phone' | null>(null)
+  const [channel, setChannel] = useState<'email' | null>(null)
   const [code, setCode] = useState('')
   const [loans, setLoans] = useState<ClientPortalLoan[]>([])
   const [lookupComplete, setLookupComplete] = useState(false)
@@ -1648,10 +1648,8 @@ function ClientStatusPortal() {
     const normalized = contact.trim()
     const email = normalized.toLowerCase()
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    const phoneDigits = normalized.replace(/\D/g, '')
-    const validPhone = isValidPhilippineContactNumber(phoneDigits)
-    if (!isEmail && !validPhone) {
-      setError('Enter the email address or Philippine mobile number used in your application.')
+    if (!isEmail || email.length > 254) {
+      setError('Enter the email address used in your application.')
       return
     }
 
@@ -1659,18 +1657,13 @@ function ClientStatusPortal() {
     setError('')
     setNotice('')
     try {
-      const request = isEmail
-        ? await clientPortalSupabase.auth.signInWithOtp({
-          email,
-          options: { shouldCreateUser: true },
-        })
-        : await clientPortalSupabase.auth.signInWithOtp({
-          phone: `+63${phoneDigits.slice(1)}`,
-          options: { shouldCreateUser: true },
-        })
+      const request = await clientPortalSupabase.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: true },
+      })
       if (request.error) throw request.error
-      setChannel(isEmail ? 'email' : 'phone')
-      setRecipient(isEmail ? email : `+63${phoneDigits.slice(1)}`)
+      setChannel('email')
+      setRecipient(email)
       setCode('')
       setResendAt(Date.now() + 30000)
       setNow(Date.now())
@@ -1695,9 +1688,7 @@ function ClientStatusPortal() {
     setError('')
     setNotice('')
     try {
-      const verification = channel === 'email'
-        ? await clientPortalSupabase.auth.verifyOtp({ email: recipient, token, type: 'email' })
-        : await clientPortalSupabase.auth.verifyOtp({ phone: recipient, token, type: 'sms' })
+      const verification = await clientPortalSupabase.auth.verifyOtp({ email: recipient, token, type: 'email' })
       if (verification.error) throw verification.error
 
       const result = await clientPortalSupabase.rpc('get_client_loan_status')
@@ -1743,10 +1734,10 @@ function ClientStatusPortal() {
           <h1>Check your loan status.</h1>
           {!lookupComplete && !channel && (
             <>
-              <p className="auth-description">Enter the email address or Philippine mobile number on your application. We will send a one-time verification code before showing your loan details.</p>
+              <p className="auth-description">Enter the email address on your application. We will send a one-time verification code before showing your loan details.</p>
               <form className="client-portal-form" onSubmit={(event) => { event.preventDefault(); void sendCode() }}>
-                <label className="field">Email or mobile number
-                  <input required type="text" autoComplete="off" inputMode={contact.includes('@') ? 'email' : 'tel'} value={contact} onChange={(event) => { setContact(event.target.value); setError('') }} placeholder="Email or 09XX XXX XXXX" maxLength={254} />
+                <label className="field">Email address
+                  <input required type="email" autoComplete="email" inputMode="email" value={contact} onChange={(event) => { setContact(event.target.value); setError('') }} placeholder="alexsantos@gmail.com" maxLength={254} />
                 </label>
                 {error && <p className="form-error" role="alert">{error}</p>}
                 <button className="button-primary auth-submit" type="submit" disabled={busy}>{busy ? 'Sending code…' : 'Send verification code'}<ArrowRight size={16} /></button>
