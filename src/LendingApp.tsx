@@ -36,7 +36,7 @@ type ClientStatus = 'pending' | 'approved' | 'rejected'
 type RepaymentTerm = `${number}_week` | `${number}_weeks` | `${number}_month` | `${number}_months`
 type InterestBasis = 'monthly' | 'total'
 type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
-type PayoutProvider = 'GCash' | 'Maya' | 'QR Code'
+type PayoutProvider = 'GCash' | 'Maya' | 'Bank QR Code'
 type ScheduleVersion = 'legacy' | 'fixed-interval-v1' | 'fixed-interval-v2'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'Commission' | 'History'
@@ -1109,8 +1109,8 @@ function ClientGateway() {
 
   function payoutDetailsError() {
     const hasNumber = form.payoutAccountNumber.replace(/\D/g, '').length > 0
-    if (form.payoutProvider === 'QR Code') {
-      return payoutQr ? '' : 'Upload a QR code when QR Code is selected.'
+    if (form.payoutProvider === 'Bank QR Code') {
+      return payoutQr ? '' : 'Upload a bank QR code when Bank QR Code is selected.'
     }
     if ((hasNumber || form.payoutProvider) && (!form.payoutProvider || !isValidPhilippineContactNumber(form.payoutAccountNumber))) {
       return 'Choose GCash or Maya and enter a valid 11-digit number starting with 09.'
@@ -1210,7 +1210,7 @@ function ClientGateway() {
         p_terms_signer_name: null,
         p_terms_version: 'application-v2',
         p_payout_provider: form.payoutProvider || null,
-        p_payout_account_number: form.payoutProvider === 'QR Code' ? null : form.payoutAccountNumber.replace(/\D/g, '') || null,
+        p_payout_account_number: form.payoutProvider === 'Bank QR Code' ? null : form.payoutAccountNumber.replace(/\D/g, '') || null,
         p_payout_qr_path: payoutQrPath,
         p_total_interest_rate: quote.totalRate,
         p_contract_path: contractPath,
@@ -1376,8 +1376,7 @@ function ClientGateway() {
             {step === 3 && (
               <div className="form-grid">
                 <label className="field">How much do you need?<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
-                <div className="field">
-                  <span>How long do you want to repay it?</span>
+                <div className="field repayment-field">
                   <div className="repayment-term-control">
                     <label>
                       <span>{form.termUnit === 'weeks' ? 'How many weeks?' : 'How many months?'}</span>
@@ -1396,16 +1395,16 @@ function ClientGateway() {
                 <label className="field field-wide">What will you use this loan for?<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="Tell us briefly how you plan to use the loan" maxLength={500} /></label>
                 <section className="payout-details field-wide" aria-labelledby="payout-details-title">
                   <h3 id="payout-details-title">How would you like to receive the loan?</h3>
-                  <p>Choose GCash or Maya and enter your mobile number, or choose QR Code and upload your QR image.</p>
+                  <p>Choose GCash or Maya and enter your mobile number, or choose Bank QR Code and upload your QR image.</p>
                   <div className="form-grid payout-details-grid">
-                            <label className="field">Payout method<select value={form.payoutProvider} onChange={(event) => { update('payoutProvider', event.target.value); if (event.target.value === 'QR Code') update('payoutAccountNumber', '') }}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="QR Code">QR Code</option></select></label>
-                            {form.payoutProvider !== 'QR Code' && <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
+                            <label className="field">Payout method<select value={form.payoutProvider} onChange={(event) => { update('payoutProvider', event.target.value); if (event.target.value === 'Bank QR Code') update('payoutAccountNumber', '') }}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="Bank QR Code">Bank QR Code</option></select></label>
+                            {form.payoutProvider !== 'Bank QR Code' && <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
                     <label className="upload-card payout-qr-upload field-wide">
                       <span className="upload-icon"><FileImage size={20} /></span>
-                      <span className="upload-title">E-wallet QR image <i>{form.payoutProvider === 'QR Code' ? 'Required' : 'Optional'}</i></span>
+                      <span className="upload-title">Bank QR code <i>{form.payoutProvider === 'Bank QR Code' ? 'Required' : 'Optional'}</i></span>
                       <span className="upload-description">{payoutQr ? payoutQr.name : 'JPG, PNG, or WEBP · up to 10 MB'}</span>
-                      <input required={form.payoutProvider === 'QR Code'} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
-                      <span className="upload-action">{payoutQr ? 'Choose a different image' : 'Choose QR image'}</span>
+                      <input required={form.payoutProvider === 'Bank QR Code'} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
+                      <span className="upload-action">{payoutQr ? 'Choose a different image' : 'Choose bank QR code'}</span>
                     </label>
                   </div>
                   <p className="privacy-note"><LockKeyhole size={14} /> Your payout details and QR image are stored privately and visible only to authorized staff.</p>

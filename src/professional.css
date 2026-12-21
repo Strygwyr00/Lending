@@ -72,6 +72,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .repayment-term-control label { min-width: 0; display: grid; gap: 6px; color: #5d6c61; font-size: 9px; }
 .repayment-term-control label span { min-height: 22px; line-height: 1.25; }
 .repayment-term-control input, .repayment-term-control select { height: 46px; }
+.repayment-field { align-self: end; }
 .field-error { color: #a4483d; font-size: 9px; font-weight: 500; line-height: 1.4; }
 .field input[aria-invalid="true"] { border-color: #d7a29b; }
 .form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 27px; }
