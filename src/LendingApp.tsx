@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react'
@@ -39,7 +40,7 @@ type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | '
 type PayoutProvider = 'GCash' | 'Maya' | 'Bank QR Code'
 type ScheduleVersion = 'legacy' | 'fixed-interval-v1' | 'fixed-interval-v2'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
-type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'Commission' | 'History'
+type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'Commission' | 'Settings' | 'History'
 
 type ClientRecord = {
   id: string
@@ -379,6 +380,10 @@ function rateLabel(value: number | string) {
 
 function isValidCommissionRate(value: string) {
   return /^\d{1,3}(?:\.\d{1,2})?$/.test(value) && decimalToCents(value) <= 10000n
+}
+
+function isValidStandardRate(value: string) {
+  return /^\d{1,3}(?:\.\d{1,2})?$/.test(value) && decimalToCents(value) <= 99999n
 }
 
 function calculateInterestCents(
@@ -917,6 +922,8 @@ function ContractPdfPreview({ url }: { url: string }) {
 function ClientGateway() {
   const [step, setStep] = useState(1)
   const [form, setForm] = useState<FormValues>(initialForm)
+  const [standardWeeklyRate, setStandardWeeklyRate] = useState('10')
+  const [standardMonthlyRate, setStandardMonthlyRate] = useState('20')
   const [selfie, setSelfie] = useState<File | null>(null)
   const [payoutQr, setPayoutQr] = useState<File | null>(null)
   const [consent, setConsent] = useState(false)
@@ -934,13 +941,37 @@ function ClientGateway() {
   const isDrawingSignature = useRef(false)
   const signatureHasInk = useRef(false)
 
+  useEffect(() => {
+    if (!supabase) return
+    let active = true
+    async function loadStandardRates() {
+      try {
+        const { data, error } = await supabase.rpc('get_lending_standard_rates')
+        if (!active) return
+        if (error) throw error
+        const rates = Array.isArray(data) ? data[0] : data
+        if (rates) {
+          setStandardWeeklyRate(String(rates.default_weekly_interest_rate))
+          setStandardMonthlyRate(String(rates.default_monthly_interest_rate))
+        }
+      } catch {
+        setStandardWeeklyRate('10')
+        setStandardMonthlyRate('20')
+      }
+    }
+    void loadStandardRates()
+    return () => { active = false }
+  }, [])
+
   const quote = useMemo(() => {
     if (!form.term || !form.amount) return null
     try {
       const principalCents = decimalToCents(moneyToDecimal(form.amount))
       if (principalCents < 100000n) return null
       const isWeekly = isWeeklyTerm(form.term)
-      const periodicRate = isWeekly ? 10 : 20
+      const periodicRate = isWeekly
+        ? Number(moneyToDecimal(standardWeeklyRate))
+        : Number(moneyToDecimal(standardMonthlyRate))
       const periods = termCountValue(form.term)
       const totalRate = customRate
         ? moneyToDecimal(customInterestRate)
@@ -964,7 +995,7 @@ function ClientGateway() {
     } catch {
       return null
     }
-  }, [customInterestRate, customRate, form.amount, form.paymentFrequency, form.term])
+  }, [customInterestRate, customRate, form.amount, form.paymentFrequency, form.term, standardWeeklyRate, standardMonthlyRate])
 
   const contractFingerprint = JSON.stringify([
     form.firstName.trim(),
@@ -1805,10 +1836,15 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [todayDate, setTodayDate] = useState(localDateInputValue())
   const [applications, setApplications] = useState<LoanRecord[]>([])
   const [defaultCommissionRate, setDefaultCommissionRate] = useState('30')
+  const [standardWeeklyRate, setStandardWeeklyRate] = useState('10')
+  const [standardMonthlyRate, setStandardMonthlyRate] = useState('20')
   const [commissionSettingsLoading, setCommissionSettingsLoading] = useState(true)
   const [commissionSettingsSaving, setCommissionSettingsSaving] = useState(false)
   const [commissionSettingsError, setCommissionSettingsError] = useState('')
   const [commissionSettingsSaved, setCommissionSettingsSaved] = useState(false)
+  const [standardRateSettingsSaving, setStandardRateSettingsSaving] = useState(false)
+  const [standardRateSettingsError, setStandardRateSettingsError] = useState('')
+  const [standardRateSettingsSaved, setStandardRateSettingsSaved] = useState(false)
   const [duePaymentRecords, setDuePaymentRecords] = useState<DuePaymentRecord[]>([])
   const [duePaymentsLoading, setDuePaymentsLoading] = useState(false)
   const [duePaymentsError, setDuePaymentsError] = useState('')
@@ -1980,12 +2016,14 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       try {
         const { data, error } = await supabase
           .from('lending_settings')
-          .select('default_staff_commission_rate')
+          .select('default_staff_commission_rate, default_monthly_interest_rate, default_weekly_interest_rate')
           .eq('id', 1)
           .single()
         if (!active) return
         if (error) throw error
         setDefaultCommissionRate(String(data.default_staff_commission_rate))
+        setStandardWeeklyRate(String(data.default_weekly_interest_rate ?? 10))
+        setStandardMonthlyRate(String(data.default_monthly_interest_rate))
       } catch (cause) {
         if (active) setCommissionSettingsError(getErrorMessage(cause, 'Unable to load the default commission rate.'))
       } finally {
@@ -2208,6 +2246,36 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       setCommissionSettingsError(getErrorMessage(cause, 'Unable to save the default commission rate.'))
     } finally {
       setCommissionSettingsSaving(false)
+    }
+  }
+
+  async function saveStandardRates() {
+    if (!supabase) return
+    setStandardRateSettingsSaved(false)
+    if (!isValidStandardRate(standardWeeklyRate) || !isValidStandardRate(standardMonthlyRate)) {
+      setStandardRateSettingsError('Enter a standard rate from 0 to 999.99% for each schedule.')
+      return
+    }
+    setStandardRateSettingsSaving(true)
+    setStandardRateSettingsError('')
+    try {
+      const { data, error } = await supabase
+        .from('lending_settings')
+        .update({
+          default_weekly_interest_rate: standardWeeklyRate,
+          default_monthly_interest_rate: standardMonthlyRate,
+        })
+        .eq('id', 1)
+        .select('default_weekly_interest_rate, default_monthly_interest_rate')
+        .single()
+      if (error) throw error
+      setStandardWeeklyRate(String(data.default_weekly_interest_rate))
+      setStandardMonthlyRate(String(data.default_monthly_interest_rate))
+      setStandardRateSettingsSaved(true)
+    } catch (cause) {
+      setStandardRateSettingsError(getErrorMessage(cause, 'Unable to save the standard interest rates.'))
+    } finally {
+      setStandardRateSettingsSaving(false)
     }
   }
 
@@ -2561,7 +2629,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         <Brand />
         <div className="workspace-label">WORKSPACE</div>
         <nav className="admin-nav" aria-label="Admin navigation">
-          {(['Overview', 'Applications', 'Clients', 'Payments', 'Commission', 'History'] as const).map((item) => {
+          {(['Overview', 'Applications', 'Clients', 'Payments', 'Commission', 'Settings', 'History'] as const).map((item) => {
             const Icon = item === 'Overview'
               ? LayoutDashboard
               : item === 'Applications'
@@ -2572,7 +2640,9 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
                     ? Banknote
                     : item === 'Commission'
                       ? Percent
-                      : Archive
+                      : item === 'Settings'
+                        ? SlidersHorizontal
+                        : Archive
             return <button key={item} className={view === item ? 'admin-nav-item active' : 'admin-nav-item'} onClick={() => setView(item)}><Icon size={17} /><span>{item}</span>{item === 'Applications' && pendingCount > 0 && <i>{pendingCount}</i>}{item === 'Overview' && dueReminders.length > 0 && <i className="alert-count">{dueReminders.length}</i>}</button>
           })}
         </nav>
@@ -2684,6 +2754,26 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
           />
         )}
 
+        {view === 'Settings' && (
+          <StandardRateSettings
+            weeklyRate={standardWeeklyRate}
+            monthlyRate={standardMonthlyRate}
+            loading={commissionSettingsLoading}
+            saving={standardRateSettingsSaving}
+            error={standardRateSettingsError}
+            saved={standardRateSettingsSaved}
+            onWeeklyRateChange={(rate) => {
+              setStandardWeeklyRate(rate)
+              setStandardRateSettingsSaved(false)
+            }}
+            onMonthlyRateChange={(rate) => {
+              setStandardMonthlyRate(rate)
+              setStandardRateSettingsSaved(false)
+            }}
+            onSave={() => { void saveStandardRates() }}
+          />
+        )}
+
         {view === 'History' && (
           <ApplicationTable
             applications={visibleApplications}
@@ -2721,6 +2811,71 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         onRestore={() => { void restoreClient() }}
       />}
     </main>
+  )
+}
+
+function StandardRateSettings({
+  weeklyRate,
+  monthlyRate,
+  loading,
+  saving,
+  error,
+  saved,
+  onWeeklyRateChange,
+  onMonthlyRateChange,
+  onSave,
+}: {
+  weeklyRate: string
+  monthlyRate: string
+  loading: boolean
+  saving: boolean
+  error: string
+  saved: boolean
+  onWeeklyRateChange: (rate: string) => void
+  onMonthlyRateChange: (rate: string) => void
+  onSave: () => void
+}) {
+  const validRates = isValidStandardRate(weeklyRate) && isValidStandardRate(monthlyRate)
+
+  return (
+    <section className="applications-panel commission-settings-panel">
+      <div className="panel-heading">
+        <div><p className="eyebrow">Lending settings</p><h2>Standard interest rates</h2></div>
+      </div>
+      <form className="commission-settings-form" onSubmit={(event) => { event.preventDefault(); onSave() }}>
+        <p>Set the standard interest rate automatically used for new loan applications. Individual approved loans can still have a custom rate.</p>
+        <div className="form-grid">
+          <label className="field">Weekly standard rate (%)<input
+            required
+            type="number"
+            min="0"
+            max="999.99"
+            step="0.01"
+            value={weeklyRate}
+            disabled={loading || saving}
+            onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }}
+            onChange={(event) => onWeeklyRateChange(event.target.value)}
+          /></label>
+          <label className="field">Monthly standard rate (%)<input
+            required
+            type="number"
+            min="0"
+            max="999.99"
+            step="0.01"
+            value={monthlyRate}
+            disabled={loading || saving}
+            onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }}
+            onChange={(event) => onMonthlyRateChange(event.target.value)}
+          /></label>
+        </div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {saved && <p className="commission-saved" role="status">Standard interest rates saved for new loan applications.</p>}
+        <button className="button-primary" type="submit" disabled={loading || saving || !validRates}>
+          {loading ? 'Loading settings…' : saving ? 'Saving…' : 'Save standard rates'}<Check size={15} />
+        </button>
+        <p className="calculation-note">Changing these rates does not alter existing loans or signed applications.</p>
+      </form>
+    </section>
   )
 }
 

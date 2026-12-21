@@ -41,13 +41,16 @@ create table if not exists public.client_notes (
 
 create table if not exists public.lending_settings (
   id integer primary key check (id = 1),
-  default_monthly_interest_rate numeric(5,2) not null default 10 check (default_monthly_interest_rate >= 0),
+  default_weekly_interest_rate numeric(5,2) not null default 10 check (default_weekly_interest_rate >= 0),
+  default_monthly_interest_rate numeric(5,2) not null default 20 check (default_monthly_interest_rate >= 0),
   default_staff_commission_rate numeric(5,2) not null default 30 check (default_staff_commission_rate between 0 and 100),
   updated_at timestamptz not null default now()
 );
 
 alter table public.lending_settings
   add column if not exists default_staff_commission_rate numeric(5,2) not null default 30;
+alter table public.lending_settings
+  add column if not exists default_weekly_interest_rate numeric(5,2) not null default 10;
 alter table public.lending_settings
   drop constraint if exists lending_settings_default_staff_commission_rate_check;
 alter table public.lending_settings
