@@ -16,8 +16,8 @@ alter table public.lending_settings
   check (default_monthly_interest_rate >= 0);
 
 update public.lending_settings
-set default_weekly_interest_rate = coalesce(default_weekly_interest_rate, 10),
-    default_monthly_interest_rate = coalesce(default_monthly_interest_rate, 20)
+set default_weekly_interest_rate = 10,
+    default_monthly_interest_rate = 20
 where id = 1;
 
 drop function if exists public.get_lending_standard_rates();
