@@ -68,6 +68,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .field-hint { color: #8b968c; font-size: 8px; font-weight: 400; line-height: 1.4; }
 .amount-input > span { position: absolute; top: 14px; left: 13px; color: #7c897f; font-size: 12px; font-weight: 500; }
 .amount-input input { padding-left: 31px; }
+.repayment-term-control { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.repayment-term-control label { min-width: 0; display: grid; gap: 6px; color: #5d6c61; font-size: 9px; }
+.repayment-term-control label span { min-height: 22px; line-height: 1.25; }
+.repayment-term-control input, .repayment-term-control select { height: 46px; }
 .field-error { color: #a4483d; font-size: 9px; font-weight: 500; line-height: 1.4; }
 .field input[aria-invalid="true"] { border-color: #d7a29b; }
 .form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto; padding-top: 27px; }
@@ -576,6 +580,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .step-indicator li:not(:last-child)::after { margin: 0 1px; }
   .step-number { width: 22px; height: 22px; flex-basis: 22px; }
   .form-grid, .upload-grid { grid-template-columns: 1fr; gap: 14px; }
+  .repayment-term-control { grid-template-columns: 1fr 1fr; }
   .scheduled-payment-form .form-error, .payment-proof-name { grid-column: auto; }
   .field-wide, .review-note { grid-column: auto; }
   .upload-card { min-height: 150px; }

@@ -627,7 +627,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
 }
 
 function StepIndicator({ step }: { step: number }) {
-  const items = ['Your details', 'Verify identity', 'Loan request']
+  const items = ['Your details', 'Verify identity', 'Your loan']
   return (
     <ol className="step-indicator" aria-label="Application progress">
       {items.map((item, index) => {
@@ -1340,7 +1340,7 @@ function ClientGateway() {
 
         <section className="application-form-wrap">
           <div className="application-heading">
-            <div><p className="eyebrow">Personal loan application</p><h2>{step === 1 ? 'Let’s get to know you.' : step === 2 ? 'Verify your identity.' : 'Tell us what you need.'}</h2></div>
+            <div><p className="eyebrow">Personal loan application</p><h2>{step === 1 ? 'Let’s get to know you.' : step === 2 ? 'Verify your identity.' : 'Tell us about your loan.'}</h2></div>
             <span className="step-count">0{step} <i>/</i> 03</span>
           </div>
           <StepIndicator step={step} />
@@ -1375,28 +1375,28 @@ function ClientGateway() {
 
             {step === 3 && (
               <div className="form-grid">
-                <label className="field">Amount requested<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
-                <div className="field field-wide">
-                  <span>Repayment period</span>
+                <label className="field">How much do you need?<div className="amount-input"><span>₱</span><input required inputMode="decimal" type="number" min="1000" step="0.01" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="25,000.00" /></div></label>
+                <div className="field">
+                  <span>How long do you want to repay it?</span>
                   <div className="repayment-term-control">
                     <label>
-                      <span>Number</span>
+                      <span>{form.termUnit === 'weeks' ? 'How many weeks?' : 'How many months?'}</span>
                       <input required type="number" min="1" max={form.termUnit === 'weeks' ? 52 : 24} step="1" value={form.termCount} onChange={(event) => updateRepaymentTerm(event.target.value, form.termUnit)} />
                     </label>
                     <label>
-                      <span>Payment schedule</span>
+                      <span>Repayment time</span>
                       <select value={form.termUnit} onChange={(event) => updateRepaymentTerm(form.termCount, event.target.value === 'months' ? 'months' : 'weeks')}>
-                        <option value="weeks">Weeks (weekly)</option>
-                        <option value="months">Months (every 15 days)</option>
+                        <option value="weeks">In weeks</option>
+                        <option value="months">In months</option>
                       </select>
                     </label>
                   </div>
                 </div>
-                {form.term && <div className="review-note"><ShieldCheck size={18} /><span>{isWeeklyTerm(form.term) ? `Repay weekly in ${termCountValue(form.term)} installment${termCountValue(form.term) === 1 ? '' : 's'}.` : `Repay every 15 days over ${termCountValue(form.term)} month${termCountValue(form.term) === 1 ? '' : 's'}.`}</span></div>}
-                <label className="field field-wide">Purpose of loan<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="A brief note about what the loan will help you with" maxLength={500} /></label>
+                {form.term && <div className="review-note field-wide"><ShieldCheck size={18} /><span>{isWeeklyTerm(form.term) ? `You will repay this loan every week for ${termCountValue(form.term)} week${termCountValue(form.term) === 1 ? '' : 's'}.` : `You will repay this loan every 15 days for ${termCountValue(form.term)} month${termCountValue(form.term) === 1 ? '' : 's'}.`}</span></div>}
+                <label className="field field-wide">What will you use this loan for?<textarea required rows={4} value={form.purpose} onChange={(event) => update('purpose', event.target.value)} placeholder="Tell us briefly how you plan to use the loan" maxLength={500} /></label>
                 <section className="payout-details field-wide" aria-labelledby="payout-details-title">
-                  <h3 id="payout-details-title">Where should we send approved loan funds?</h3>
-                  <p>Choose GCash or Maya with a mobile number, or choose QR Code and upload only a QR image.</p>
+                  <h3 id="payout-details-title">How would you like to receive the loan?</h3>
+                  <p>Choose GCash or Maya and enter your mobile number, or choose QR Code and upload your QR image.</p>
                   <div className="form-grid payout-details-grid">
                             <label className="field">Payout method<select value={form.payoutProvider} onChange={(event) => { update('payoutProvider', event.target.value); if (event.target.value === 'QR Code') update('payoutAccountNumber', '') }}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="QR Code">QR Code</option></select></label>
                             {form.payoutProvider !== 'QR Code' && <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
