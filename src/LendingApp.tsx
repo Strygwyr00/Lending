@@ -1398,13 +1398,26 @@ function ClientGateway() {
                   <p>Choose GCash or Maya and enter your mobile number, or choose Bank QR Code and upload your QR image.</p>
                   <div className="form-grid payout-details-grid">
                             <label className="field">Payout method<select value={form.payoutProvider} onChange={(event) => { update('payoutProvider', event.target.value); if (event.target.value === 'Bank QR Code') update('payoutAccountNumber', '') }}><option value="">Select provider</option><option value="GCash">GCash</option><option value="Maya">Maya</option><option value="Bank QR Code">Bank QR Code</option></select></label>
-                            {form.payoutProvider !== 'Bank QR Code' && <label className="field">GCash/Maya mobile number<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
+                            {form.payoutProvider !== 'Bank QR Code' && <label className="field">{form.payoutProvider === 'Maya' ? 'Maya mobile number' : 'GCash/Maya mobile number'}<input type="tel" inputMode="numeric" autoComplete="tel-national" value={form.payoutAccountNumber} onChange={(event) => update('payoutAccountNumber', formatPhilippineContactNumber(event.target.value))} placeholder="09XX XXX XXXX" maxLength={13} /></label>}
                     <label className="upload-card payout-qr-upload field-wide">
                       <span className="upload-icon"><FileImage size={20} /></span>
-                      <span className="upload-title">Bank QR code <i>{form.payoutProvider === 'Bank QR Code' ? 'Required' : 'Optional'}</i></span>
+                      <span className="upload-title">
+                        {form.payoutProvider === 'GCash'
+                          ? 'GCash QR Code'
+                          : form.payoutProvider === 'Maya'
+                            ? 'Maya QR Code'
+                            : 'Bank QR Code'}
+                        <i>{form.payoutProvider === 'Bank QR Code' ? 'Required' : 'Optional'}</i>
+                      </span>
                       <span className="upload-description">{payoutQr ? payoutQr.name : 'JPG, PNG, or WEBP · up to 10 MB'}</span>
                       <input required={form.payoutProvider === 'Bank QR Code'} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => choosePayoutQr(event.target.files?.[0])} />
-                      <span className="upload-action">{payoutQr ? 'Choose a different image' : 'Choose bank QR code'}</span>
+                      <span className="upload-action">{payoutQr
+                        ? 'Choose a different image'
+                        : form.payoutProvider === 'GCash'
+                          ? 'Choose GCash QR code'
+                          : form.payoutProvider === 'Maya'
+                            ? 'Choose Maya QR code'
+                            : 'Choose bank QR code'}</span>
                     </label>
                   </div>
                   <p className="privacy-note"><LockKeyhole size={14} /> Your payout details and QR image are stored privately and visible only to authorized staff.</p>
