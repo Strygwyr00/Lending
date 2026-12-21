@@ -1462,7 +1462,7 @@ function ClientGateway() {
                     : form.term
                       ? `Standard rate: ${quote?.periodicRate ?? (isWeeklyTerm(form.term) ? 10 : 20)}% per ${isWeeklyTerm(form.term) ? 'week' : 'month'}, calculated as flat, non-compounding interest.`
                       : 'Choose a repayment period to see the standard interest rate.'}</p>
-                  {customRate && <label className="field">Custom total interest rate for this loan (%)<input required type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onChange={(event) => { setCustomInterestRate(event.target.value); resetContractSignature() }} placeholder="e.g. 18" /></label>}
+                  {customRate && <label className="field">Custom total interest rate for this loan (%)<input required type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => { setCustomInterestRate(event.target.value); resetContractSignature() }} placeholder="e.g. 18" /></label>}
                   <label className="field">Rate option<select value={customRate ? 'custom' : 'standard'} onChange={(event) => { setCustomRate(event.target.value === 'custom'); resetContractSignature() }}><option value="standard">Standard</option><option value="custom">Custom total rate</option></select></label>
                   {quote ? (
                     <>
@@ -3704,7 +3704,7 @@ function ApplicationDialog({
               <div className="approval-rate-customization">
                 {customizeInterestRate ? (
                   <>
-                    <label className="field">Custom total interest rate for this loan (%)<input type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onChange={(event) => setCustomInterestRate(event.target.value)} /></label>
+                    <label className="field">Custom total interest rate for this loan (%)<input type="number" min="0" max="999.99" step="0.01" value={customInterestRate} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => setCustomInterestRate(event.target.value)} /></label>
                     <p className="calculation-note">This override will be used for approval and repayment calculations. The applicant’s signed PDF will retain the rate they signed.</p>
                     <button className="text-button" type="button" onClick={() => { setCustomInterestRate(effectiveRate); setCustomizeInterestRate(false) }}>Use applicant’s signed rate</button>
                   </>
