@@ -124,6 +124,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .signature-pad-field { margin-top: 14px; }
 .signature-canvas { width: 100%; height: auto; aspect-ratio: 4.5 / 1; border: 1px solid #cbd6ca; border-radius: 6px; background: #fff; cursor: crosshair; touch-action: none; }
 .signature-actions { display: flex; justify-content: space-between; align-items: center; color: #829087; font-size: 9px; }
+.cancel-loan-button { margin-top: 14px; color: #9a5148; }
 .terms-acceptance { margin-top: 13px; color: #526357; font-weight: 600; }
 .application-terms > .terms-disclosure { margin: 10px 0 12px; padding: 10px 12px; border-left: 3px solid #88a67e; border-radius: 5px; background: #f1f5ee; color: #607364; font-size: 9px; line-height: 1.6; }
 .privacy-note { display: flex; align-items: center; gap: 7px; margin-top: 17px; color: #829087; font-size: 9px; }

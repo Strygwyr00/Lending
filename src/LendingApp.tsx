@@ -991,6 +991,9 @@ function ClientGateway() {
     setSignatureDataUrl('')
     setSignatureRevision((current) => current + 1)
     setTermsAccepted(false)
+    if (contractPreviewUrl) URL.revokeObjectURL(contractPreviewUrl)
+    setContractPreviewUrl('')
+    setContractPreviewFingerprint('')
   }
 
   function signaturePoint(event: React.PointerEvent<HTMLCanvasElement>) {
@@ -1273,6 +1276,10 @@ function ClientGateway() {
 
   async function previewContract() {
     setError('')
+    if (!signatureDataUrl) {
+      setError('Draw and capture your signature before viewing the contract.')
+      return
+    }
     if (!quote || !form.term) {
       setError('Enter a valid amount and repayment period to preview the contract.')
       return
@@ -1439,11 +1446,7 @@ function ClientGateway() {
                 </section>
                 <section className="application-terms field-wide" aria-labelledby="application-terms-title">
                   <h3 id="application-terms-title">Review and sign the projected loan agreement</h3>
-                  <p className="terms-disclosure">Generate the agreement and check the loan amount, interest, total repayment, and due dates before signing. This is a projected agreement, not loan approval. Your loan term starts when funds are actually sent; if disbursement is delayed, the due dates shift accordingly.</p>
-                  <button className="button-secondary contract-preview-button" type="button" onClick={() => { void previewContract() }} disabled={!quote}>
-                    {hasCurrentContractPreview ? 'Refresh contract preview' : 'Generate contract PDF preview'}
-                  </button>
-                  {hasCurrentContractPreview && <ContractPdfPreview key={contractPreviewUrl} url={contractPreviewUrl} />}
+                  <p className="terms-disclosure">First draw your signature, then generate and review the agreement. This is a projected agreement, not loan approval. Your loan term starts when funds are actually sent; if disbursement is delayed, the due dates shift accordingly.</p>
                   <label className="field signature-pad-field">Draw your signature with a finger or mouse<canvas
                     ref={signatureCanvas}
                     className="signature-canvas"
@@ -1456,7 +1459,12 @@ function ClientGateway() {
                     onPointerCancel={finishSignature}
                   /></label>
                   <div className="signature-actions"><span>{signatureDataUrl ? 'Signature captured' : 'Signature required'}</span><button className="text-button" type="button" disabled={!signatureDataUrl} onClick={resetContractSignature}>Clear signature</button></div>
+                  <button className="button-secondary contract-preview-button" type="button" onClick={() => { void previewContract() }} disabled={!quote || !signatureDataUrl}>
+                    {hasCurrentContractPreview ? 'Refresh contract preview' : 'Generate contract PDF preview'}
+                  </button>
+                  {hasCurrentContractPreview && <ContractPdfPreview key={contractPreviewUrl} url={contractPreviewUrl} />}
                   <label className="consent terms-acceptance"><input required type="checkbox" checked={termsAccepted} disabled={!signatureDataUrl || !hasCurrentContractPreview} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I confirm my application details are accurate, have reviewed the projected terms, and electronically sign this agreement, subject to approval.</span></label>
+                  <button className="text-button cancel-loan-button" type="button" onClick={startAgain}>I do not want to proceed with this loan</button>
                   <p className="privacy-note"><LockKeyhole size={14} /> Your signed agreement is stored privately and can be reviewed by authorized lending staff.</p>
                 </section>
               </div>
