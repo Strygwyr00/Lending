@@ -57,7 +57,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .step-indicator li.complete { color: #6d806f; }
 .application-form { min-height: 360px; display: flex; flex-direction: column; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 15px; }
-.personal-details-grid > .field { align-self: end; }
+.personal-details-grid > .field { align-self: start; }
+.personal-details-grid .field-hint { min-height: 11px; line-height: 1.25; }
 .field { min-width: 0; display: grid; gap: 8px; color: #49584e; font-size: 11px; font-weight: 700; }
 .field-wide { grid-column: 1 / -1; }
 .field input, .field textarea, .field select { width: 100%; border: 1px solid #dce2d9; border-radius: 7px; background: #fff; color: var(--ink); outline: none; font-size: 12px; font-weight: 400; transition: border-color .15s, box-shadow .15s; }
