@@ -1347,11 +1347,11 @@ function ClientGateway() {
 
           <form className="application-form" onSubmit={handleSubmit}>
             {step === 1 && (
-              <div className="form-grid">
+              <div className="form-grid personal-details-grid">
                 <label className="field">First name<input required autoComplete="given-name" value={form.firstName} onChange={(event) => update('firstName', event.target.value)} placeholder="e.g. Alex" maxLength={80} /></label>
                 <label className="field">Surname<input required autoComplete="family-name" value={form.lastName} onChange={(event) => update('lastName', event.target.value)} placeholder="e.g. Santos" maxLength={80} /></label>
                 <label className="field">Contact number<input required autoComplete="tel-national" inputMode="numeric" type="tel" value={form.phone} onChange={(event) => { update('phone', formatPhilippineContactNumber(event.target.value)); setError('') }} placeholder="09XX XXX XXXX" maxLength={13} aria-invalid={form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone)} />{form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone) && <small className="field-error" role="alert">Enter 11 digits in 09XX XXX XXXX format.</small>}</label>
-                <label className="field">Email address (optional)<input autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /><small className="field-hint">You can use your mobile number to check your application status if you do not have email.</small></label>
+                <label className="field">Email address (optional)<input autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /><small className="field-hint">You can use your email address to check your loan status.</small></label>
                 <label className="field field-wide">Home address<textarea required autoComplete="street-address" rows={3} value={form.address} onChange={(event) => update('address', event.target.value)} placeholder="House number, street, city, province" maxLength={500} /></label>
               </div>
             )}
