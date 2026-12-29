@@ -2252,7 +2252,15 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   }, [isAdmin, loadPaymentHistory, view])
 
   useEffect(() => {
-    if (isAdmin === true && view === 'Payments') void loadPendingSubmissions()
+    if (isAdmin !== true || view !== 'Payments' || !supabase) return
+    void loadPendingSubmissions()
+    const channel = supabase
+      .channel('admin-payment-submissions')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_submissions' }, () => {
+        void loadPendingSubmissions()
+      })
+      .subscribe()
+    return () => { void supabase.removeChannel(channel) }
   }, [isAdmin, loadPendingSubmissions, view])
 
   const activeApplications = useMemo(
