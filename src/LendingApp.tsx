@@ -1171,8 +1171,8 @@ function ClientGateway() {
       setError('Enter an 11-digit Philippine contact number starting with 09.')
       return
     }
-    if (form.email.trim() && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()) || form.email.trim().length > 254)) {
-      setError('Enter a valid email address or leave it blank.')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()) || form.email.trim().length > 254) {
+      setError('Enter a valid email address.')
       return
     }
     const payoutError = payoutDetailsError()
@@ -1238,7 +1238,7 @@ function ClientGateway() {
         p_first_name: form.firstName.trim(),
         p_last_name: form.lastName.trim(),
         p_contact_number: form.phone.replace(/\D/g, ''),
-        p_email: form.email.trim() || null,
+        p_email: form.email.trim(),
         p_address: form.address.trim(),
         p_valid_id_path: null,
         p_selfie_path: selfiePath,
@@ -1355,7 +1355,7 @@ function ClientGateway() {
           <span className="confirmation-icon"><CheckCircle2 size={32} /></span>
           <p className="eyebrow">Application received</p>
           <h1>Thank you, {form.firstName}.</h1>
-          <p>Your application is with our lending team. We’ll contact you at <strong>{form.phone}</strong>{form.email.trim() ? <> or <strong>{form.email}</strong></> : null} after review. You can also check your status online after verifying your contact.</p>
+          <p>Your application is with our lending team. We’ll contact you at <strong>{form.phone}</strong> or <strong>{form.email}</strong> after review. You can also check your status online after verifying your email.</p>
           <Link className="button-primary" to="/client">Check loan status <ArrowRight size={16} /></Link>
           <div className="confirmation-note"><Clock3 size={17} /><span>Most applications receive an update within one business day.</span></div>
           <button className="text-button" onClick={startAgain}>Start a new application <ChevronRight size={15} /></button>
@@ -1396,7 +1396,7 @@ function ClientGateway() {
                 <label className="field">First name<input required autoComplete="given-name" value={form.firstName} onChange={(event) => update('firstName', event.target.value)} placeholder="e.g. Alex" maxLength={80} /></label>
                 <label className="field">Surname<input required autoComplete="family-name" value={form.lastName} onChange={(event) => update('lastName', event.target.value)} placeholder="e.g. Santos" maxLength={80} /></label>
                 <label className="field">Contact number<input required autoComplete="tel-national" inputMode="numeric" type="tel" value={form.phone} onChange={(event) => { update('phone', formatPhilippineContactNumber(event.target.value)); setError('') }} placeholder="09XX XXX XXXX" maxLength={13} aria-invalid={form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone)} />{form.phone.length > 0 && !isValidPhilippineContactNumber(form.phone) && <small className="field-error" role="alert">Enter 11 digits in 09XX XXX XXXX format.</small>}</label>
-                <label className="field">Email address (optional)<input autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /><small className="field-hint">You can use your email address to check your loan status.</small></label>
+                <label className="field">Email address<input required autoComplete="email" type="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder="alexsantos@gmail.com" maxLength={254} /><small className="field-hint">Required for loan status checks and payment reminders.</small></label>
                 <label className="field field-wide">Home address<textarea required autoComplete="street-address" rows={3} value={form.address} onChange={(event) => update('address', event.target.value)} placeholder="House number, street, city, province" maxLength={500} /></label>
               </div>
             )}
