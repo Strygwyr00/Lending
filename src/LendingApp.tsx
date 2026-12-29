@@ -3307,7 +3307,7 @@ function PendingPaymentSubmissions({
   onReject: (submissionId: string) => void
 }) {
   return (
-    <section className="applications-panel pending-payment-panel">
+    <section className="applications-panel pending-payment-panel" aria-live="polite">
       <div className="panel-heading">
         <div><p className="eyebrow">Borrower submissions</p><h2>Pending payment approvals</h2></div>
         <button className="refresh-button" onClick={onRefresh}>Refresh</button>
