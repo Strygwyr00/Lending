@@ -2009,6 +2009,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [pendingSubmissions, setPendingSubmissions] = useState<PaymentSubmission[]>([])
   const [pendingSubmissionsLoading, setPendingSubmissionsLoading] = useState(false)
   const [pendingSubmissionsError, setPendingSubmissionsError] = useState('')
+  const [viewedSubmissionIds, setViewedSubmissionIds] = useState<Set<string>>(new Set())
   const [paymentSearch, setPaymentSearch] = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [updating, setUpdating] = useState(false)
@@ -2169,11 +2170,16 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     }
     proofWindow.opener = null
     proofWindow.location.href = data.signedUrl
+    setViewedSubmissionIds((current) => new Set(current).add(submission.id))
   }
 
-  async function approveSubmission(submissionId: string) {
+  async function approveSubmission(submission: PaymentSubmission) {
     if (!supabase) return
-    const { error } = await supabase.rpc('approve_payment_submission', { p_submission_id: submissionId })
+    const confirmed = window.confirm(
+      `Approve and record ${pesos(submission.amount)} for loan ${submission.loan_id} on due date ${formatDateOnly(submission.scheduled_due_date)}?`,
+    )
+    if (!confirmed) return
+    const { error } = await supabase.rpc('approve_payment_submission', { p_submission_id: submission.id })
     if (error) {
       setPendingSubmissionsError(error.message)
       return
@@ -2968,9 +2974,10 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
               submissions={pendingSubmissions}
               loading={pendingSubmissionsLoading}
               error={pendingSubmissionsError}
+              viewedSubmissionIds={viewedSubmissionIds}
               onRefresh={() => { void loadPendingSubmissions() }}
               onViewProof={viewSubmissionProof}
-              onApprove={(id) => { void approveSubmission(id) }}
+              onApprove={(submission) => { void approveSubmission(submission) }}
               onReject={(id) => { void rejectSubmission(id) }}
             />
             <PaymentHistoryTable
@@ -3293,6 +3300,7 @@ function PendingPaymentSubmissions({
   submissions,
   loading,
   error,
+  viewedSubmissionIds,
   onRefresh,
   onViewProof,
   onApprove,
@@ -3301,9 +3309,10 @@ function PendingPaymentSubmissions({
   submissions: PaymentSubmission[]
   loading: boolean
   error: string
+  viewedSubmissionIds: Set<string>
   onRefresh: () => void
   onViewProof: (submission: PaymentSubmission) => void
-  onApprove: (submissionId: string) => void
+  onApprove: (submission: PaymentSubmission) => void
   onReject: (submissionId: string) => void
 }) {
   return (
@@ -3326,7 +3335,7 @@ function PendingPaymentSubmissions({
                   <td>{formatDateOnly(submission.scheduled_due_date)}</td>
                   <td>{new Date(submission.submitted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</td>
                   <td><button className="payment-open-button" type="button" onClick={() => onViewProof(submission)}>View proof</button></td>
-                  <td><div className="pending-payment-actions"><button className="button-primary button-compact" type="button" onClick={() => onApprove(submission.id)}>Approve</button><button className="decline-button" type="button" onClick={() => onReject(submission.id)}>Reject</button></div></td>
+                  <td><div className="pending-payment-actions"><button className="button-primary button-compact" type="button" disabled={!viewedSubmissionIds.has(submission.id)} title={viewedSubmissionIds.has(submission.id) ? 'Approve and record this payment' : 'View the proof before approving'} onClick={() => onApprove(submission)}>Approve</button><button className="decline-button" type="button" onClick={() => onReject(submission.id)}>Reject</button></div></td>
                 </tr>
               ))}
           </tbody>
