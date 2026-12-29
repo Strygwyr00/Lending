@@ -518,14 +518,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .client-note-list li time { color: #819082; }
 .client-note-list li p { margin: 5px 0 0; color: #4e5e52; font-size: 9px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dialog-footer { padding: 12px 21px; display: grid; gap: 9px; border-top: 1px solid #edf0eb; }
-.dialog-footer-main-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dialog-footer-actions-row { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; }
 .dialog-footer-record-actions { display: flex; align-items: center; gap: 8px; }
 .dialog-footer-approval-actions { display: flex; gap: 8px; }
-.payment-footer-action { display: grid; gap: 6px; }
-.payment-footer-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.payment-footer-buttons.single-action { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.payment-footer-buttons.single-action .invoice-download-button { grid-column: 2; }
-.payment-footer-buttons .invoice-download-button { width: 100%; min-height: 34px; padding: 7px 8px; box-sizing: border-box; font-size: 8px; line-height: 1.25; white-space: normal; }
+.payment-footer-buttons { display: flex; align-items: center; gap: 6px; }
+.payment-footer-buttons .invoice-download-button { width: auto; min-height: 34px; padding: 7px 8px; box-sizing: border-box; font-size: 8px; line-height: 1.25; white-space: nowrap; }
+.dialog-footer-helper-row { display: grid; gap: 3px; }
 .payment-footer-helper { display: grid; gap: 3px; }
 .payment-footer-helper .documents-loading { margin: 0; line-height: 1.45; }
 .payment-footer-error { max-width: none; margin: 0; font-size: 9px; line-height: 1.45; }
@@ -662,7 +660,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .application-dialog { max-height: 94vh; }
   .dialog-header, .dialog-content { padding-inline: 15px; }
   .dialog-footer { padding-inline: 15px; }
-  .dialog-footer-main-actions { flex-wrap: wrap; }
+  .dialog-footer-actions-row { flex-wrap: wrap; }
   .dialog-footer-record-actions { flex-wrap: wrap; }
   .detail-grid { grid-template-columns: 1fr; }
   .detail-wide { grid-column: auto; }
@@ -682,9 +680,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .due-reminders li button { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
   .due-reminders li i { grid-column: 2; grid-row: 2; }
   .due-reminders li strong { grid-column: 2; grid-row: 1; }
-  .dialog-footer-main-actions, .dialog-footer-record-actions { gap: 5px; }
+  .dialog-footer-actions-row, .dialog-footer-record-actions { gap: 5px; }
   .dialog-footer .button-primary, .decline-button { padding-inline: 9px; }
-  .payment-footer-buttons { grid-template-columns: 1fr; }
-  .payment-footer-buttons.single-action { grid-template-columns: 1fr; }
-  .payment-footer-buttons.single-action .invoice-download-button { grid-column: 1; }
+  .payment-footer-buttons { flex-basis: 100%; flex-wrap: wrap; }
+  .payment-footer-buttons .invoice-download-button { flex: 1 1 180px; }
 }

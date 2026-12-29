@@ -3842,7 +3842,7 @@ function ApplicationDialog({
           </div></section>
         </div>
         <footer className="dialog-footer">
-          <div className="dialog-footer-main-actions">
+          <div className="dialog-footer-actions-row">
             <button className="button-secondary" onClick={onClose}>Close</button>
             <div className="dialog-footer-record-actions">
               {isArchived
@@ -3850,12 +3850,13 @@ function ApplicationDialog({
                 : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
               {hasPayoutQr && currentDocuments?.payoutQr && <a className="document-proof-link payout-qr-footer-link" href={currentDocuments.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View QR</a>}
             </div>
-          </div>
-          <div className="dialog-footer-approval-actions">
-            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !application.contract_path || !rateIsValid} onClick={() => { void onStatusChange('approved', customizeInterestRate ? projectedRate : null) }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
-          </div>
-          {hasDisbursementDate && schedule.length > 0 && (
-            <div className="payment-footer-action">
+            {isPending && (
+              <div className="dialog-footer-approval-actions">
+                <button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button>
+                <button className="button-primary" disabled={updating || !application.contract_path || !rateIsValid} onClick={() => { void onStatusChange('approved', customizeInterestRate ? projectedRate : null) }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button>
+              </div>
+            )}
+            {hasDisbursementDate && schedule.length > 0 && (
               <div className={`payment-footer-buttons${isArchived ? ' single-action' : ''}`}>
                 {!isArchived && (
                   <button
@@ -3878,22 +3879,24 @@ function ApplicationDialog({
                   <ArrowDownToLine size={14} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
                 </button>
               </div>
-              {invoiceError && <p className="form-error payment-footer-error" role="alert">{invoiceError}</p>}
-              {!isArchived && (
-                <div className="payment-footer-helper">
-                  <p className="documents-loading">Automatic email reminders are sent two days before unpaid installments.</p>
-                  {!client.email && <p className="documents-loading">Add an email address before sending a reminder.</p>}
-                  {!application.contract_path && <p className="documents-loading">No signed contract is available to attach.</p>}
-                  {!paymentsLoading && !paymentLoadError && !hasOutstandingBalance && <p className="documents-loading">All installments are paid.</p>}
-                  {reminderFeedback && (
-                    <p className={reminderFeedback.status === 'error' ? 'form-error payment-footer-error' : 'documents-loading'} role={reminderFeedback.status === 'error' ? 'alert' : 'status'}>
-                      {reminderFeedback.message}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
+          <div className="dialog-footer-helper-row">
+            {invoiceError && <p className="form-error payment-footer-error" role="alert">{invoiceError}</p>}
+            {!isArchived && hasDisbursementDate && schedule.length > 0 && (
+              <div className="payment-footer-helper">
+                <p className="documents-loading">Automatic email reminders are sent two days before unpaid installments.</p>
+                {!client.email && <p className="documents-loading">Add an email address before sending a reminder.</p>}
+                {!application.contract_path && <p className="documents-loading">No signed contract is available to attach.</p>}
+                {!paymentsLoading && !paymentLoadError && !hasOutstandingBalance && <p className="documents-loading">All installments are paid.</p>}
+                {reminderFeedback && (
+                  <p className={reminderFeedback.status === 'error' ? 'form-error payment-footer-error' : 'documents-loading'} role={reminderFeedback.status === 'error' ? 'alert' : 'status'}>
+                    {reminderFeedback.message}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </footer>
       </section>
     </div>
