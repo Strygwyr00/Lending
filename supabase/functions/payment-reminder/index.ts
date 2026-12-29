@@ -65,7 +65,7 @@ type ReminderCandidate = {
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')
 const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')
-const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+const serviceRoleKey = Deno.env.get('SECRET_KEY')
 const brevoApiKey = Deno.env.get('BREVO_API_KEY')
 const fromEmail = Deno.env.get('PAYMENT_REMINDER_FROM_EMAIL')
 const cronSecret = Deno.env.get('PAYMENT_REMINDER_CRON_SECRET')
@@ -79,7 +79,7 @@ function jsonResponse(body: Record<string, unknown>, status = 200) {
 
 function requireConfiguredEnvironment() {
   if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
-    throw new Error('The Supabase function is missing required server configuration.')
+    throw new Error('The Supabase function is missing required server configuration. Set SECRET_KEY.')
   }
   if (!brevoApiKey || !fromEmail) {
     throw new Error('Payment email is not configured. Set BREVO_API_KEY and PAYMENT_REMINDER_FROM_EMAIL.')
@@ -283,7 +283,12 @@ async function contractAttachment(service: ReturnType<typeof createServiceClient
   }
 }
 
-function emailMarkup(loan: Loan, installments: InstallmentBalance[], target: InstallmentBalance) {
+function emailMarkup(
+  loan: Loan,
+  installments: InstallmentBalance[],
+  target: InstallmentBalance,
+  paymentUrl: string,
+) {
   const borrowerName = `${loan.clients.first_name} ${loan.clients.last_name}`.trim()
   const rows = installments.map((installment, index) => `
     <tr>
@@ -311,6 +316,8 @@ function emailMarkup(loan: Loan, installments: InstallmentBalance[], target: Ins
         <thead><tr><th>#</th><th>Due date</th><th>Scheduled</th><th>Paid to date</th><th>Unpaid balance</th><th>Status</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
+      <p><a href="${escapeHtml(paymentUrl)}" style="display:inline-block;padding:12px 18px;background:#2b654a;color:#fff;text-decoration:none;border-radius:6px;font-weight:700;">Pay this loan online</a></p>
+      <p>The secure payment link opens MariBank and GoTyme QR codes, lets you enter the amount you want to pay, and requires proof of payment. Your submission will be reviewed by E-Loan staff before it is recorded.</p>
       <p>Your original signed loan contract is attached. For your loan status or questions, please contact the lending team and include your loan reference.</p>
       <p>Thank you,<br />E-Loan</p>`,
     text: [
@@ -325,12 +332,39 @@ function emailMarkup(loan: Loan, installments: InstallmentBalance[], target: Ins
         `${index + 1}. Due ${formatDueDate(installment.dueDate)} — scheduled ${formatCents(installment.amountCents)}, paid ${formatCents(installment.paidCents)}, balance ${formatCents(installment.remainingCents)} (${installment.status})`,
       ),
       '',
+      `Pay online: ${paymentUrl}`,
+      'The secure link opens MariBank and GoTyme QR codes, lets you enter the amount you want to pay, and requires proof of payment. Staff will review the submission before it is recorded.',
+      '',
       'Your original signed loan contract is attached. For questions, contact the lending team and include your loan reference.',
       '',
       'Thank you,',
       'E-Loan',
     ].join('\n'),
   }
+}
+
+async function paymentUrl(loan: Loan) {
+  if (!cronSecret) throw new Error('The secure payment link secret is not configured.')
+  const payload = {
+    loanId: loan.id,
+    email: validateEmail(loan).toLowerCase(),
+    exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+  }
+  const encoder = new TextEncoder()
+  const payloadBytes = encoder.encode(JSON.stringify(payload))
+  const payloadBase64 = btoa(String.fromCharCode(...payloadBytes))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(cronSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(payloadBase64))
+  const signatureBase64 = btoa(String.fromCharCode(...new Uint8Array(signature)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+  return `https://emergencyloan.onrender.com/pay?token=${payloadBase64}.${signatureBase64}`
 }
 
 async function sendEmail(
@@ -344,7 +378,7 @@ async function sendEmail(
   }
   const recipient = validateEmail(loan)
   const attachment = await contractAttachment(service, loan)
-  const content = emailMarkup(loan, installments, target)
+  const content = emailMarkup(loan, installments, target, await paymentUrl(loan))
   const headers = new Headers({
     'api-key': brevoApiKey,
     Accept: 'application/json',

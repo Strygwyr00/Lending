@@ -179,6 +179,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .client-portal-results { display: grid; gap: 14px; margin-top: 22px; }
 .client-portal-results-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .client-portal-results-heading .auth-description { max-width: 430px; }
+.payment-portal-card { max-width: 760px; }
+.payment-qr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.payment-qr-grid a { display: grid; gap: 8px; padding: 12px; border: 1px solid #dde7db; border-radius: 8px; background: #fbfcfa; color: #42644b; text-align: center; text-decoration: none; font-size: 9px; font-weight: 700; }
+.payment-qr-grid img { width: 100%; max-height: 280px; object-fit: contain; }
+.pending-payment-panel { margin-bottom: 18px; }
+.pending-payment-actions { display: flex; gap: 6px; }
+.pending-payment-actions .button-primary, .pending-payment-actions .decline-button { min-height: 31px; padding: 0 9px; font-size: 8px; }
 .client-loan-card { padding: 19px; border: 1px solid #e6ebe3; border-radius: 9px; background: #fff; }
 .client-loan-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .client-loan-heading .eyebrow { margin-bottom: 5px; font-size: 8px; }
@@ -549,6 +556,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
+  .payment-qr-grid { grid-template-columns: 1fr; }
   .client-header-actions { gap: 10px; }
   .client-header-actions .secure-label { display: none; }
   .application-wrap { display: block; }

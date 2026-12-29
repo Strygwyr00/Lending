@@ -125,6 +125,17 @@ type PaymentRecord = {
   created_at: string
 }
 
+type PaymentSubmission = {
+  id: string
+  loan_id: string
+  client_id: string
+  amount: string
+  scheduled_due_date: string
+  proof_path: string
+  status: 'pending' | 'approved' | 'rejected'
+  submitted_at: string
+}
+
 type DuePaymentRecord = Pick<PaymentRecord, 'loan_id' | 'amount' | 'scheduled_due_date'>
 
 type DueReminder = {
@@ -338,6 +349,10 @@ function parseClientPortalLoans(value: unknown): ClientPortalLoan[] {
 
 function getErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 async function getFunctionErrorMessage(error: Error) {
@@ -1658,6 +1673,7 @@ function ClientStatusPortal() {
       setError('Loan status is unavailable because this site is not connected to Supabase.')
       return
     }
+
     const normalized = contact.trim()
     const email = normalized.toLowerCase()
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
@@ -1794,6 +1810,121 @@ function ClientStatusPortal() {
   )
 }
 
+function PaymentPortal() {
+  const token = new URLSearchParams(window.location.search).get('token') ?? ''
+  const [details, setDetails] = useState<{
+    loanId: string
+    borrowerName: string
+    installments: Array<{ dueDate: string; scheduled: string; paid: string; remaining: string; remainingCents: string }>
+    qr: { maribank: string; gotyme: string }
+  } | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [amount, setAmount] = useState('')
+  const [dueDate, setDueDate] = useState('')
+  const [proof, setProof] = useState<File | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitted, setSubmitted] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    async function load() {
+      if (!clientPortalSupabase || !token) {
+        if (active) {
+          setError('This secure payment link is invalid.')
+          setLoading(false)
+        }
+        return
+      }
+      const { data, error: invokeError } = await clientPortalSupabase.functions.invoke('payment-portal', {
+        body: { action: 'details', token },
+      })
+      if (!active) return
+      if (invokeError) setError(getErrorMessage(invokeError, 'Could not load this payment link.'))
+      else setDetails(data as typeof details)
+      setLoading(false)
+    }
+    void load()
+    return () => { active = false }
+  }, [token])
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!proof || !dueDate || !amount) {
+      setError('Enter an amount, choose an installment, and attach proof of payment.')
+      return
+    }
+    setSubmitting(true)
+    setError('')
+    const form = new FormData()
+    form.set('token', token)
+    form.set('amount', amount)
+    form.set('scheduled_due_date', dueDate)
+    form.set('proof', proof)
+    try {
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/payment-portal`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+        },
+        body: form,
+      })
+      const result: unknown = await response.json()
+      if (!response.ok || !isRecord(result) || result.submitted !== true) {
+        throw new Error(isRecord(result) && typeof result.error === 'string' ? result.error : 'Could not submit payment proof.')
+      }
+      setSubmitted(true)
+    } catch (cause) {
+      setError(getErrorMessage(cause, 'Could not submit payment proof.'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <main className="client-shell payment-portal-shell">
+      <header className="client-header"><Brand /><Link className="client-header-link" to="/"><ArrowLeft size={15} />Back to application</Link></header>
+      <section className="client-portal-content">
+        <section className="client-portal-card payment-portal-card">
+          <span className="auth-icon"><Banknote size={20} /></span>
+          <p className="eyebrow">Secure payment link</p>
+          <h1>{submitted ? 'Payment proof submitted.' : 'Pay your loan.'}</h1>
+          {loading && <p className="auth-description">Loading your secure payment details…</p>}
+          {!loading && error && <p className="form-error" role="alert">{error}</p>}
+          {submitted && <p className="auth-description">Your proof has been submitted for E-Loan staff review. It will appear as a recorded payment only after approval.</p>}
+          {!loading && details && !submitted && (
+            <>
+              <p className="auth-description">Hello, {details.borrowerName}. Loan reference: <strong>{details.loanId}</strong></p>
+              <div className="payment-qr-grid">
+                <a href={details.qr.maribank} target="_blank" rel="noreferrer"><img src={details.qr.maribank} alt="MariBank payment QR" /><span>Open MariBank QR</span></a>
+                <a href={details.qr.gotyme} target="_blank" rel="noreferrer"><img src={details.qr.gotyme} alt="GoTyme payment QR" /><span>Open GoTyme QR</span></a>
+              </div>
+              <form className="client-portal-form" onSubmit={submit}>
+                <label className="field">Installment due date
+                  <select required value={dueDate} onChange={(event) => setDueDate(event.target.value)}>
+                    <option value="">Choose an unpaid installment</option>
+                    {details.installments.map((item) => <option key={item.dueDate} value={item.dueDate}>{formatDateOnly(item.dueDate)} — {item.remaining} remaining</option>)}
+                  </select>
+                </label>
+                <label className="field">Amount to pay
+                  <input required inputMode="decimal" type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
+                </label>
+                <label className="field">Proof of payment (JPG, PNG, WEBP, PDF)
+                  <input required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setProof(event.target.files?.[0] ?? null)} />
+                </label>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <button className="button-primary auth-submit" type="submit" disabled={submitting}>{submitting ? 'Submitting…' : 'Submit payment proof'}<ArrowRight size={16} /></button>
+              </form>
+            </>
+          )}
+        </section>
+      </section>
+      <footer className="client-footer"><span>© {new Date().getFullYear()} E-Loan</span></footer>
+    </main>
+  )
+}
+
 function AdminSignIn({ onSignedIn, initialError = '' }: { onSignedIn: (session: Session) => void; initialError?: string }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -1875,6 +2006,9 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
   const [paymentHistory, setPaymentHistory] = useState<PaymentRecord[]>([])
   const [paymentHistoryLoading, setPaymentHistoryLoading] = useState(false)
   const [paymentHistoryError, setPaymentHistoryError] = useState('')
+  const [pendingSubmissions, setPendingSubmissions] = useState<PaymentSubmission[]>([])
+  const [pendingSubmissionsLoading, setPendingSubmissionsLoading] = useState(false)
+  const [pendingSubmissionsError, setPendingSubmissionsError] = useState('')
   const [paymentSearch, setPaymentSearch] = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [updating, setUpdating] = useState(false)
@@ -1985,6 +2119,20 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     setPaymentHistoryLoading(false)
   }, [])
 
+  const loadPendingSubmissions = useCallback(async () => {
+    if (!supabase) return
+    setPendingSubmissionsLoading(true)
+    setPendingSubmissionsError('')
+    const { data, error } = await supabase
+      .from('payment_submissions')
+      .select('id, loan_id, client_id, amount, scheduled_due_date, proof_path, status, submitted_at')
+      .eq('status', 'pending')
+      .order('submitted_at', { ascending: false })
+    if (error) setPendingSubmissionsError(error.message)
+    setPendingSubmissions((data ?? []) as PaymentSubmission[])
+    setPendingSubmissionsLoading(false)
+  }, [])
+
   async function viewPaymentProof(payment: PaymentRecord) {
     if (!supabase || !payment.proof_path) return
     const proofWindow = window.open('about:blank', '_blank')
@@ -2002,6 +2150,49 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       return
     }
     proofWindow.location.href = data.signedUrl
+  }
+
+  async function viewSubmissionProof(submission: PaymentSubmission) {
+    if (!supabase) return
+    const proofWindow = window.open('about:blank', '_blank')
+    if (!proofWindow) {
+      setPendingSubmissionsError('Allow pop-ups to open the payment proof.')
+      return
+    }
+    const { data, error } = await supabase.storage
+      .from('loan-payment-proofs')
+      .createSignedUrl(submission.proof_path, 600)
+    if (error || !data?.signedUrl) {
+      proofWindow.close()
+      setPendingSubmissionsError(error?.message ?? 'Could not open the payment proof.')
+      return
+    }
+    proofWindow.opener = null
+    proofWindow.location.href = data.signedUrl
+  }
+
+  async function approveSubmission(submissionId: string) {
+    if (!supabase) return
+    const { error } = await supabase.rpc('approve_payment_submission', { p_submission_id: submissionId })
+    if (error) {
+      setPendingSubmissionsError(error.message)
+      return
+    }
+    await Promise.all([loadPendingSubmissions(), loadPaymentHistory()])
+  }
+
+  async function rejectSubmission(submissionId: string) {
+    if (!supabase) return
+    const reason = window.prompt('Reason for rejecting this payment submission (optional):') ?? ''
+    const { error } = await supabase.rpc('reject_payment_submission', {
+      p_submission_id: submissionId,
+      p_reason: reason,
+    })
+    if (error) {
+      setPendingSubmissionsError(error.message)
+      return
+    }
+    await loadPendingSubmissions()
   }
 
   useEffect(() => {
@@ -2053,6 +2244,10 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       .subscribe()
     return () => { void supabase?.removeChannel(channel) }
   }, [isAdmin, loadPaymentHistory, view])
+
+  useEffect(() => {
+    if (isAdmin === true && view === 'Payments') void loadPendingSubmissions()
+  }, [isAdmin, loadPendingSubmissions, view])
 
   const activeApplications = useMemo(
     () => applications.filter(({ clients }) => clients.archived_at === null),
@@ -2768,17 +2963,28 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         )}
 
         {view === 'Payments' && (
-          <PaymentHistoryTable
-            payments={visiblePaymentHistory}
-            applicationsById={applicationsById}
-            loading={paymentHistoryLoading || loading}
-            error={paymentHistoryError}
-            query={paymentSearch}
-            onQueryChange={setPaymentSearch}
-            onRefresh={() => { void loadPaymentHistory() }}
-            onOpen={openDetails}
-            onViewProof={viewPaymentProof}
-          />
+          <>
+            <PendingPaymentSubmissions
+              submissions={pendingSubmissions}
+              loading={pendingSubmissionsLoading}
+              error={pendingSubmissionsError}
+              onRefresh={() => { void loadPendingSubmissions() }}
+              onViewProof={viewSubmissionProof}
+              onApprove={(id) => { void approveSubmission(id) }}
+              onReject={(id) => { void rejectSubmission(id) }}
+            />
+            <PaymentHistoryTable
+              payments={visiblePaymentHistory}
+              applicationsById={applicationsById}
+              loading={paymentHistoryLoading || loading}
+              error={paymentHistoryError}
+              query={paymentSearch}
+              onQueryChange={setPaymentSearch}
+              onRefresh={() => { void loadPaymentHistory() }}
+              onOpen={openDetails}
+              onViewProof={viewPaymentProof}
+            />
+          </>
         )}
 
         {view === 'Commission' && (
@@ -3083,6 +3289,54 @@ function ApplicationTable({
   )
 }
 
+function PendingPaymentSubmissions({
+  submissions,
+  loading,
+  error,
+  onRefresh,
+  onViewProof,
+  onApprove,
+  onReject,
+}: {
+  submissions: PaymentSubmission[]
+  loading: boolean
+  error: string
+  onRefresh: () => void
+  onViewProof: (submission: PaymentSubmission) => void
+  onApprove: (submissionId: string) => void
+  onReject: (submissionId: string) => void
+}) {
+  return (
+    <section className="applications-panel pending-payment-panel">
+      <div className="panel-heading">
+        <div><p className="eyebrow">Borrower submissions</p><h2>Pending payment approvals</h2></div>
+        <button className="refresh-button" onClick={onRefresh}>Refresh</button>
+      </div>
+      {error && <p className="admin-error" role="alert">{error}</p>}
+      <div className="table-scroll">
+        <table className="application-table">
+          <thead><tr><th>Loan</th><th>Amount</th><th>Due date</th><th>Submitted</th><th>Proof</th><th>Review</th></tr></thead>
+          <tbody>
+            {loading
+              ? <tr><td className="table-message" colSpan={6}>Loading pending submissions…</td></tr>
+              : submissions.map((submission) => (
+                <tr key={submission.id}>
+                  <td><code>{submission.loan_id}</code></td>
+                  <td><b>{pesos(submission.amount)}</b></td>
+                  <td>{formatDateOnly(submission.scheduled_due_date)}</td>
+                  <td>{new Date(submission.submitted_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                  <td><button className="payment-open-button" type="button" onClick={() => onViewProof(submission)}>View proof</button></td>
+                  <td><div className="pending-payment-actions"><button className="button-primary button-compact" type="button" onClick={() => onApprove(submission.id)}>Approve</button><button className="decline-button" type="button" onClick={() => onReject(submission.id)}>Reject</button></div></td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+        {!loading && submissions.length === 0 && <div className="empty-table"><b>No pending payment submissions</b><span>Borrower proof submissions will appear here for manual review.</span></div>}
+      </div>
+    </section>
+  )
+}
+
 function PaymentHistoryTable({
   payments,
   applicationsById,
@@ -3137,6 +3391,7 @@ function PaymentHistoryTable({
                         event.preventDefault()
                         if (application) onOpen(application)
                       }
+
                     }}
                   >
                     <td><span className="applicant-cell"><i>{client ? initials(client.first_name, client.last_name) : '?'}</i><span><b>{client ? `${client.first_name} ${client.last_name}` : 'Client record unavailable'}</b><small>{client?.email ?? 'Client email unavailable'}</small><small className="payment-client-id">{payment.loan_id}</small></span></span></td>
@@ -3939,5 +4194,5 @@ function AdminPage() {
 }
 
 export default function LendingApp() {
-  return <Routes><Route path="/" element={<ClientGateway />} /><Route path="/client" element={<ClientStatusPortal />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes>
+  return <Routes><Route path="/" element={<ClientGateway />} /><Route path="/client" element={<ClientStatusPortal />} /><Route path="/pay" element={<PaymentPortal />} /><Route path="/admin" element={<AdminPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes>
 }
