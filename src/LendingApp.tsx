@@ -32,25 +32,13 @@ import type { Session } from '@supabase/supabase-js'
 import type { PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { clientPortalSupabase, supabase } from './lib/supabase'
-import {
-  calculateInterestCents,
-  createPaymentSchedule,
-  decimalToCents,
-  formatCents,
-  isWeeklyTerm,
-  parseDateOnly,
-  termCountValue,
-} from '../supabase/functions/payment-reminder/repayment'
-import type {
-  InterestBasis,
-  PaymentFrequency,
-  RepaymentTerm,
-  ScheduleVersion,
-  ScheduledPayment,
-} from '../supabase/functions/payment-reminder/repayment'
 
 type ClientStatus = 'pending' | 'approved' | 'rejected'
+type RepaymentTerm = `${number}_week` | `${number}_weeks` | `${number}_month` | `${number}_months`
+type InterestBasis = 'monthly' | 'total'
+type PaymentFrequency = 'weekly' | 'every_15_days' | 'fifteenth' | 'monthly' | 'monthly_day' | 'twice_monthly'
 type PayoutProvider = 'GCash' | 'Maya' | 'Bank QR Code'
+type ScheduleVersion = 'legacy' | 'fixed-interval-v1' | 'fixed-interval-v2'
 type LoanStatus = 'pending' | 'active' | 'overdue' | 'paid' | 'defaulted'
 type AdminView = 'Overview' | 'Applications' | 'Clients' | 'Payments' | 'Commission' | 'Settings' | 'History'
 
@@ -118,6 +106,11 @@ type FormValues = {
   paymentFrequency: PaymentFrequency
   purpose: string
   payoutProvider: PayoutProvider | ''
+}
+
+type ScheduledPayment = {
+  dueDate: string
+  amountCents: bigint
 }
 
 type PaymentRecord = {
@@ -369,6 +362,22 @@ function moneyToDecimal(value: string) {
   return `${BigInt(whole).toString()}.${fraction.padEnd(2, '0')}`
 }
 
+function decimalToCents(value: number | string) {
+  const normalized = String(value).trim()
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) {
+    throw new Error('A monetary value must have no more than two decimal places.')
+  }
+  const [whole, fraction = ''] = normalized.split('.')
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
+}
+
+function formatCents(cents: bigint) {
+  const absolute = cents < 0n ? -cents : cents
+  const whole = (absolute / 100n).toLocaleString('en-PH')
+  const fraction = String(absolute % 100n).padStart(2, '0')
+  return `${cents < 0n ? '-' : ''}₱${whole}.${fraction}`
+}
+
 function centsToInput(cents: bigint) {
   return `${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`
 }
@@ -388,6 +397,23 @@ function isValidCommissionRate(value: string) {
 
 function isValidStandardRate(value: string) {
   return /^\d{1,3}(?:\.\d{1,2})?$/.test(value) && decimalToCents(value) <= 99999n
+}
+
+function calculateInterestCents(
+  principal: number | string,
+  interestRate: number | string,
+  termMonths: number,
+  termCode?: RepaymentTerm | null,
+  interestBasis: InterestBasis = 'monthly',
+) {
+  const termDays = interestBasis === 'monthly'
+    ? isWeeklyTerm(termCode) ? termCountValue(termCode as RepaymentTerm) * 7 : null
+    : null
+  const numerator = decimalToCents(principal) * decimalToCents(interestRate) * BigInt(
+    interestBasis === 'total' ? 1 : termDays ?? termMonths,
+  )
+  const denominator = interestBasis === 'total' || termDays === null ? 10000n : 300000n
+  return (numerator + denominator / 2n) / denominator
 }
 
 function calculateCommissionCents(interestCents: bigint, commissionRate: number | string) {
@@ -412,6 +438,22 @@ function allocateCommissionAcrossPayments(totalCommissionCents: bigint, schedule
   }))
 }
 
+function parseDateOnly(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!match) return null
+  const [, yearText, monthText, dayText] = match
+  const year = Number(yearText)
+  const month = Number(monthText) - 1
+  const day = Number(dayText)
+  const date = new Date(Date.UTC(year, month, day))
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day) return null
+  return date
+}
+
+function dateOnlyValue(date: Date) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
+}
+
 function formatDateOnly(value: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }) {
   const date = parseDateOnly(value)
   return date ? date.toLocaleDateString('en-PH', { ...options, timeZone: 'UTC' }) : value
@@ -420,6 +462,14 @@ function formatDateOnly(value: string, options: Intl.DateTimeFormatOptions = { d
 function localDateInputValue() {
   const today = new Date()
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+}
+
+function addMonthsClamped(date: Date, months: number) {
+  const monthIndex = date.getUTCFullYear() * 12 + date.getUTCMonth() + months
+  const year = Math.floor(monthIndex / 12)
+  const month = monthIndex % 12
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay)))
 }
 
 function termMonthsValue(termCode: RepaymentTerm) {
@@ -436,6 +486,15 @@ function isRepaymentTerm(value: string): value is RepaymentTerm {
   return unit.startsWith('week') ? count >= 1 && count <= 52 : count >= 1 && count <= 24
 }
 
+function termCountValue(termCode: RepaymentTerm) {
+  const match = /^(\d+)_(weeks?|months?)$/.exec(termCode)
+  return match ? Number(match[1]) : 1
+}
+
+function isWeeklyTerm(termCode: RepaymentTerm | null) {
+  return Boolean(termCode && /_weeks?$/.test(termCode))
+}
+
 function termLabel(termCode: RepaymentTerm | null, termMonths: number) {
   if (termCode) {
     const match = /^(\d+)_(weeks?|months?)$/.exec(termCode)
@@ -446,6 +505,106 @@ function termLabel(termCode: RepaymentTerm | null, termMonths: number) {
     }
   }
   return `${termMonths} ${termMonths === 1 ? 'month' : 'months'}`
+}
+
+function createPaymentSchedule(
+  disbursedAt: string,
+  frequency: PaymentFrequency,
+  paymentDay: number | null,
+  termMonths: number,
+  termCode: RepaymentTerm | null,
+  totalCents: bigint,
+  scheduleVersion: ScheduleVersion = 'legacy',
+): ScheduledPayment[] {
+  const start = parseDateOnly(disbursedAt)
+  if (!start) return []
+  if (scheduleVersion === 'fixed-interval-v2') {
+    const isWeekly = isWeeklyTerm(termCode)
+    const intervalDays = isWeekly ? 7 : 15
+    const installmentCount = isWeekly ? termCountValue(termCode as RepaymentTerm) : termMonths * 2
+    if (installmentCount < 1) return []
+    const count = BigInt(installmentCount)
+    const baseCents = totalCents / count
+    const extraCents = totalCents % count
+    return Array.from({ length: installmentCount }, (_, index) => ({
+      dueDate: dateOnlyValue(new Date(start.getTime() + intervalDays * (index + 1) * 86400000)),
+      amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
+    }))
+  }
+  if (scheduleVersion === 'fixed-interval-v1') {
+    const isWeekly = isWeeklyTerm(termCode)
+    const intervalDays = isWeekly ? 7 : frequency === 'every_15_days' ? 15 : 30
+    const installmentCount = isWeekly
+      ? termCountValue(termCode as RepaymentTerm)
+      : termMonths * (frequency === 'every_15_days' ? 2 : 1)
+    if (installmentCount < 1) return []
+    const count = BigInt(installmentCount)
+    const baseCents = totalCents / count
+    const extraCents = totalCents % count
+    return Array.from({ length: installmentCount }, (_, index) => ({
+      dueDate: dateOnlyValue(new Date(start.getTime() + intervalDays * (index + 1) * 86400000)),
+      amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
+    }))
+  }
+  const termDays = isWeeklyTerm(termCode)
+    ? termCountValue(termCode as RepaymentTerm) * 7
+    : frequency === 'every_15_days'
+      ? termMonths * 30
+      : null
+  const maturity = termDays === null
+    ? addMonthsClamped(start, termMonths)
+    : new Date(start.getTime() + termDays * 86400000)
+  const dates: Date[] = []
+
+  if (frequency === 'weekly') {
+    for (let date = new Date(start.getTime() + 7 * 86400000); date <= maturity; date = new Date(date.getTime() + 7 * 86400000)) {
+      dates.push(date)
+    }
+  } else if (frequency === 'every_15_days') {
+    for (let date = new Date(start.getTime() + 15 * 86400000); date <= maturity; date = new Date(date.getTime() + 15 * 86400000)) {
+      dates.push(date)
+    }
+  } else if (frequency === 'fifteenth') {
+    for (let offset = 0; offset <= termMonths; offset += 1) {
+      const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth() + offset
+      const date = new Date(Date.UTC(Math.floor(monthIndex / 12), monthIndex % 12, 15))
+      if (date > start && date <= maturity) dates.push(date)
+    }
+  } else if (frequency === 'monthly') {
+    for (let offset = 1; offset <= termMonths; offset += 1) {
+      const date = addMonthsClamped(start, offset)
+      if (date <= maturity) dates.push(date)
+    }
+  } else if (frequency === 'monthly_day' && paymentDay !== null && paymentDay >= 1 && paymentDay <= 28) {
+    for (let offset = 0; offset <= termMonths; offset += 1) {
+      const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth() + offset
+      const date = new Date(Date.UTC(Math.floor(monthIndex / 12), monthIndex % 12, paymentDay))
+      if (date > start && date <= maturity) dates.push(date)
+    }
+  } else if (frequency === 'twice_monthly') {
+    for (let offset = 0; offset <= termMonths; offset += 1) {
+      const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth() + offset
+      const year = Math.floor(monthIndex / 12)
+      const month = monthIndex % 12
+      const monthEnd = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+      for (const day of [15, monthEnd]) {
+        const date = new Date(Date.UTC(year, month, day))
+        if (date > start && date <= maturity) dates.push(date)
+      }
+    }
+  }
+
+  dates.sort((left, right) => left.getTime() - right.getTime())
+  const uniqueDates = dates.filter((date, index) => index === 0 || date.getTime() !== dates[index - 1].getTime())
+  if (uniqueDates.length === 0) return []
+
+  const installmentCount = BigInt(uniqueDates.length)
+  const baseCents = totalCents / installmentCount
+  const extraCents = totalCents % installmentCount
+  return uniqueDates.map((date, index) => ({
+    dueDate: dateOnlyValue(date),
+    amountCents: baseCents + (BigInt(index) < extraCents ? 1n : 0n),
+  }))
 }
 
 function paymentFrequencyLabel(frequency: PaymentFrequency, paymentDay: number | null, scheduleVersion: ScheduleVersion = 'legacy') {
@@ -3684,13 +3843,16 @@ function ApplicationDialog({
         </div>
         <footer className="dialog-footer">
           <div className="dialog-footer-main-actions">
+            <button className="button-secondary" onClick={onClose}>Close</button>
             <div className="dialog-footer-record-actions">
               {isArchived
                 ? <button className="restore-button" disabled={updating} onClick={onRestore}><RotateCcw size={15} />Restore applicant</button>
                 : <button className="archive-button" disabled={updating} onClick={onArchive}><Archive size={15} />Archive applicant</button>}
               {hasPayoutQr && currentDocuments?.payoutQr && <a className="document-proof-link payout-qr-footer-link" href={currentDocuments.payoutQr} target="_blank" rel="noreferrer"><FileImage size={15} />View QR</a>}
             </div>
-            {isPending && <div className="dialog-footer-approval-actions"><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !application.contract_path || !rateIsValid} onClick={() => { void onStatusChange('approved', customizeInterestRate ? projectedRate : null) }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
+          </div>
+          <div className="dialog-footer-approval-actions">
+            {isPending && <div><button className="decline-button" disabled={updating} onClick={() => { void onStatusChange('rejected') }}>Decline</button><button className="button-primary" disabled={updating || !application.contract_path || !rateIsValid} onClick={() => { void onStatusChange('approved', customizeInterestRate ? projectedRate : null) }}>{updating ? 'Saving…' : 'Approve application'}<Check size={15} /></button></div>}
           </div>
           {hasDisbursementDate && schedule.length > 0 && (
             <div className="payment-footer-action">
@@ -3709,11 +3871,11 @@ function ApplicationDialog({
                       || !hasOutstandingBalance
                     }
                   >
-                    <Mail size={16} />{reminderSending ? 'Sending reminder…' : 'Email payment reminder'}
+                    <Mail size={14} />{reminderSending ? 'Sending reminder…' : 'Email payment reminder'}
                   </button>
                 )}
                 <button className="invoice-download-button" type="button" onClick={() => { void downloadInvoice() }} disabled={generatingInvoice || paymentsLoading || Boolean(paymentLoadError)}>
-                  <ArrowDownToLine size={16} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
+                  <ArrowDownToLine size={14} />{generatingInvoice ? 'Preparing PDF…' : paymentsLoading ? 'Loading payments…' : 'Download loan invoice (PDF)'}
                 </button>
               </div>
               {invoiceError && <p className="form-error payment-footer-error" role="alert">{invoiceError}</p>}
