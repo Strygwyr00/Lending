@@ -28,7 +28,7 @@ Restart Vite after changing `.env.local`. Never put a Supabase service-role key 
 
 ## Supabase setup
 
-For a new project, run `supabase/schema.sql`, then `supabase/migrations/20261209000000_projected_contract_and_review.sql`, `supabase/migrations/20261209100000_drawn_signature_pad.sql`, `supabase/migrations/20261209110000_admin_interest_rate_override.sql`, `supabase/migrations/20261214205300_staff_commissions.sql`, and `supabase/migrations/20261214212800_staff_payment_qr_codes.sql` in the Supabase SQL Editor, in order. For an existing installation, apply any migrations that have not yet been run, in order. The migrations add private signed contracts, approval separate from disbursement, the post-transfer proof workflow, configurable staff commissions, and private staff remittance QR codes.
+For a new project, run `supabase/schema.sql`, then every file in `supabase/migrations` in filename order in the Supabase SQL Editor. For an existing installation, apply any migrations that have not yet been run, in order. The migrations add private signed contracts, approval separate from disbursement, the post-transfer proof workflow, configurable staff commissions, private staff remittance QR codes, and automatic-reminder tracking.
 
 To enable the borrower portal, enable email and phone OTP sign-in in Supabase Authentication. Set the email OTP template to include `{{ .Token }}`; configure an SMS provider and an SMS template that includes `{{ .Code }}` for phone verification. Phone sign-in uses Philippine numbers in `+63` format internally; applicants continue entering their number as `09XX XXX XXXX`.
 
@@ -43,6 +43,36 @@ After disbursement, staff can download a PDF loan invoice with the borrower, app
 Staff approve or decline applications after reviewing the signed agreement. Applications submitted before this workflow was installed do not have a signed contract; ask those applicants to submit a new application before approval. Approval does not start the repayment term. After sending funds, staff record the actual disbursement date and attach a JPG, PNG, WEBP, or PDF proof (up to 10 MB); this activates the loan and starts its schedule. Signed contracts, disbursement proofs, payment proofs, and payout QR images are stored in private buckets and can only be viewed by authorized staff. Upload the owner's `maribank.jpg` and `gotyme.jpg` QR images to the private `staff-payment-qr` bucket's root so staff can open them from each installment's Record payment form. The form records the installment's remaining balance when staff attach proof and submit; the payment date is set automatically. Each installment keeps its full collection, commission, and owner-share figures visible after payment; paid-to-date, remaining balance, and proof indicate collection progress. Payment proofs are stored in the private `loan-payment-proofs` bucket. The Overview dashboard and Client directory flag unpaid installments that are due within three days or overdue; reminders are calculated from each loan's schedule and recorded collections. The Client directory also displays each disbursed loan's next unpaid due date and remaining installment amount.
 
 The Payments dashboard lists each collection with the borrower's name, loan/payment reference, amount, dates, and receipt reference; click its Attached proof status to open the proof in a new tab. Payment and disbursement proofs remain accessible from loan details as well. Payment totals are shown per installment; portfolio projections do not deduct collections or include fees.
+
+Staff can send a payment reminder from a disbursed loan's details. The email attaches the original signed contract and includes a current installment-by-installment summary of amounts paid, unpaid balances, and payment status. An hourly Supabase scheduled job sends the same email two calendar days before each unpaid due date in Philippines time; successful reminders are recorded once per loan and due date, and failed deliveries are retried while the installment is still in that two-day window.
+
+To enable reminder email:
+
+1. Deploy the Edge Function with `supabase functions deploy payment-reminder`.
+2. In Supabase Dashboard > Edge Functions > Secrets, set `BREVO_API_KEY`, `PAYMENT_REMINDER_FROM_EMAIL` (a verified Brevo sender), and `PAYMENT_REMINDER_CRON_SECRET` (a unique random secret). Supabase supplies the function's URL, anon key, and service-role key automatically. Never put the Brevo API key, cron secret, or service-role key in frontend variables.
+3. Brevo SMTP settings configured under Supabase Auth are for authentication messages such as OTP codes. The Edge Function cannot reuse those SMTP settings; add a Brevo API key as a function secret for transactional reminders and contract attachments.
+4. Enable the `pg_cron`, `pg_net`, and Vault extensions in Supabase. Add these three secrets in Vault: `payment_reminder_project_url` (your `https://<project-ref>.supabase.co` URL), `payment_reminder_anon_key` (the project's anon key), and `payment_reminder_cron_secret` (the same value as the Edge Function secret).
+5. Run this once in the Supabase SQL Editor to schedule an hourly check. The Edge Function uses the Philippines time zone when deciding which installment is two days away.
+
+```sql
+select cron.schedule(
+  'payment-reminder-hourly',
+  '0 * * * *',
+  $job$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'payment_reminder_project_url')
+      || '/functions/v1/payment-reminder',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'payment_reminder_anon_key'),
+      'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'payment_reminder_anon_key'),
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'payment_reminder_cron_secret')
+    ),
+    body := '{"mode":"scheduled"}'::jsonb
+  );
+  $job$
+);
+```
 
 Admins can archive applicants from their application details and restore them from History to the active application list. Archived records, submitted identity photos, and dated notes remain available in History until restored; archived records cannot be hard-deleted through the database. Notes are append-only and receive their timestamp and author from the database.
 

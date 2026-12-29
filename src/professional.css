@@ -498,6 +498,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .invoice-download-button { min-height: 39px; padding: 0 13px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid #24553b; border-radius: 6px; background: var(--green); color: #fff; box-shadow: 0 3px 8px rgba(43, 101, 74, .16); font-size: 9px; font-weight: 700; transition: background .15s, box-shadow .15s, transform .15s; }
 .invoice-download-button:hover:not(:disabled) { transform: translateY(-1px); background: var(--green-dark); box-shadow: 0 5px 12px rgba(43, 101, 74, .22); }
 .invoice-download-button:disabled { cursor: wait; opacity: .68; }
+.reminder-email-button { border-color: #d6e2d4; background: #f3f8f1; color: #42644b; box-shadow: none; }
+.reminder-email-button:hover:not(:disabled) { border-color: #9eb79d; background: #eaf3e8; box-shadow: none; }
+.reminder-email-button:disabled { cursor: not-allowed; }
 .document-list { display: grid; gap: 8px; }
 .document-list a { min-height: 49px; padding: 8px 10px; display: flex; align-items: center; gap: 9px; border: 1px solid #e9ede7; border-radius: 6px; color: #5a7660; text-decoration: none; }
 .document-list a:hover { border-color: #c8d8c8; background: #fbfcfa; }
