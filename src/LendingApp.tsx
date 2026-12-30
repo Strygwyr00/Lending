@@ -800,8 +800,28 @@ async function createLoanContractPdf(input: ContractPdfInput) {
   pdf.text('DUE DATE', margin + 26, y + 4.7)
   pdf.text('AMOUNT DUE', pageWidth - margin - 4, y + 4.7, { align: 'right' })
   y += tableHeaderHeight
+  const footerHeight = 16
+  const tableRowHeight = 8
+  const scheduleContinues = () => {
+    const remainingHeight = pageHeight - footerHeight - y
+    return remainingHeight < tableRowHeight
+  }
+  const startSchedulePage = () => {
+    pdf.addPage()
+    y = 22
+    pdf.setFillColor(239, 244, 237)
+    pdf.roundedRect(margin, y, contentWidth, tableHeaderHeight, 1.5, 1.5, 'F')
+    pdf.setFont('helvetica', 'bold')
+    pdf.setFontSize(6.5)
+    pdf.setTextColor(78, 96, 82)
+    pdf.text('PAYMENT', margin + 4, y + 4.7)
+    pdf.text('DUE DATE', margin + 26, y + 4.7)
+    pdf.text('AMOUNT DUE', pageWidth - margin - 4, y + 4.7, { align: 'right' })
+    y += tableHeaderHeight
+  }
   input.schedule.forEach((payment, index) => {
-    const rowHeight = 8
+    if (scheduleContinues()) startSchedulePage()
+    const rowHeight = tableRowHeight
     if (index % 2 === 1) {
       pdf.setFillColor(250, 251, 249)
       pdf.rect(margin, y, contentWidth, rowHeight, 'F')
@@ -819,6 +839,10 @@ async function createLoanContractPdf(input: ContractPdfInput) {
   })
   y += 5
 
+  if (y + 80 > pageHeight - footerHeight) {
+    pdf.addPage()
+    y = 22
+  }
   y = drawSectionHeading('Important terms', y)
   const clauses = [
     ['Approval', 'This is a projected agreement, not a loan approval. The lender must review and approve your application before any funds are sent.'],
@@ -847,6 +871,10 @@ async function createLoanContractPdf(input: ContractPdfInput) {
   y += 1
 
   const signatureHeight = 37
+  if (y + signatureHeight > pageHeight - footerHeight) {
+    pdf.addPage()
+    y = 22
+  }
   pdf.setDrawColor(216, 226, 215)
   pdf.setFillColor(248, 250, 247)
   pdf.roundedRect(margin, y, contentWidth, signatureHeight, 2, 2, 'FD')
