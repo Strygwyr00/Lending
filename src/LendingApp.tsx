@@ -195,10 +195,10 @@ const initialForm: FormValues = {
   email: '',
   address: '',
   amount: '',
-  term: '',
+  term: '1_weeks',
   termCount: '1',
   termUnit: 'weeks',
-  paymentFrequency: 'every_15_days',
+  paymentFrequency: 'weekly',
   purpose: '',
   payoutProvider: '',
 }
@@ -348,7 +348,16 @@ function parseClientPortalLoans(value: unknown): ClientPortalLoan[] {
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback
+  if (error instanceof Error) return error.message
+  if (
+    typeof error === 'object'
+    && error !== null
+    && 'message' in error
+    && typeof error.message === 'string'
+  ) {
+    return error.message
+  }
+  return fallback
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
