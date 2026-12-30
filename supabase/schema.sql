@@ -123,14 +123,14 @@ alter table public.loans
     check (
       term_code is null
       or (
-        term_code in ('1_week', '2_weeks', '1_month', '2_months')
+        term_code ~ '^[1-9][0-9]*_(week|weeks|month|months)$'
         and (
-          (term_code = '2_months' and term_months = 2)
-          or (term_code <> '2_months' and term_months = 1)
-        )
-        and (
-          (term_code in ('1_week', '2_weeks') and payment_frequency = 'weekly')
-          or (term_code in ('1_month', '2_months') and payment_frequency in ('every_15_days', 'fifteenth', 'monthly'))
+          (term_code ~ '_weeks?$' and payment_frequency = 'weekly' and term_months = 1)
+          or (
+            term_code ~ '_months?$'
+            and payment_frequency = 'every_15_days'
+            and term_months = cast(substring(term_code from '^([0-9]+)_') as integer)
+          )
         )
       )
     ),
@@ -511,25 +511,20 @@ begin
   if p_principal_amount is null or p_principal_amount < 1000 or p_principal_amount > 9999999999.99 then
     raise exception 'Enter a valid requested amount.';
   end if;
-  if p_term_code is null or p_term_code not in ('1_week', '2_weeks', '1_month', '2_months') then
+  if p_term_code is null or p_term_code !~ '^[1-9][0-9]*_(week|weeks|month|months)$' then
     raise exception 'Choose a valid repayment period.';
   end if;
-  if p_term_months is null then
-    raise exception 'The repayment period is invalid.';
+  if p_term_code ~ '_weeks?$' then
+    if p_term_months is distinct from 1 or p_payment_frequency is distinct from 'weekly' then
+      raise exception 'Weekly repayment periods require weekly payments.';
+    end if;
+  elsif p_term_code ~ '_months?$' then
+    if p_term_months is distinct from cast(substring(p_term_code from '^([0-9]+)_') as integer)
+       or p_payment_frequency is distinct from 'every_15_days' then
+      raise exception 'Monthly repayment periods require payments every 15 days.';
+    end if;
   end if;
-  if (p_term_code = '2_months' and p_term_months <> 2)
-     or (p_term_code <> '2_months' and p_term_months <> 1) then
-    raise exception 'The repayment period is invalid.';
-  end if;
-  if p_payment_frequency is null or p_payment_day is not null then
-    raise exception 'Choose a valid payment schedule.';
-  end if;
-  if p_term_code in ('1_week', '2_weeks') and p_payment_frequency <> 'weekly' then
-    raise exception 'Weekly repayment periods require weekly payments.';
-  end if;
-  if p_term_code in ('1_month', '2_months') and p_payment_frequency <> 'every_15_days' then
-    raise exception 'Monthly repayment periods require payments every 15 days.';
-  end if;
+  if p_payment_day is not null then raise exception 'Choose a valid payment schedule.'; end if;
   if p_purpose is null or length(btrim(p_purpose)) = 0 or length(p_purpose) > 500 then
     raise exception 'Enter a brief loan purpose.';
   end if;
@@ -605,7 +600,7 @@ security definer
 set search_path = public, pg_temp
 as $$
 begin
-  if p_term_code in ('1_month', '2_months')
+  if p_term_code ~ '_months?$'
      and p_payment_frequency is distinct from 'every_15_days' then
     raise exception 'Monthly repayment periods require payments every 15 days.';
   end if;
