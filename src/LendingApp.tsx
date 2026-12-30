@@ -195,7 +195,7 @@ const initialForm: FormValues = {
   email: '',
   address: '',
   amount: '',
-  term: '1_weeks',
+  term: '1_week',
   termCount: '1',
   termUnit: 'weeks',
   paymentFrequency: 'weekly',
@@ -1124,14 +1124,17 @@ function ClientGateway() {
   function updateRepaymentTerm(countText: string, unit: 'weeks' | 'months') {
     resetContractSignature()
     const count = Number(countText)
-    const max = unit === 'weeks' ? 52 : 24
+    const max = 2
     const validCount = Number.isInteger(count) && count >= 1 && count <= max
+    const termCode = validCount
+      ? (count === 1 ? `${count}_${unit === 'weeks' ? 'week' : 'month'}` : `${count}_${unit}`)
+      : ''
     setForm((current) => ({
       ...current,
       termCount: countText,
       termUnit: unit,
       term: validCount
-        ? `${count}_${unit}` as RepaymentTerm
+        ? termCode as RepaymentTerm
         : '',
       paymentFrequency: unit === 'weeks' ? 'weekly' : 'every_15_days',
     }))
@@ -1449,7 +1452,7 @@ function ClientGateway() {
                   <div className="repayment-term-control">
                     <label>
                       <span>{form.termUnit === 'weeks' ? 'How many weeks?' : 'How many months?'}</span>
-                      <input required type="number" min="1" max={form.termUnit === 'weeks' ? 52 : 24} step="1" value={form.termCount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => updateRepaymentTerm(event.target.value, form.termUnit)} />
+                      <input required type="number" min="1" max="2" step="1" value={form.termCount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => updateRepaymentTerm(event.target.value, form.termUnit)} />
                     </label>
                     <label>
                       <span>Repayment time</span>
