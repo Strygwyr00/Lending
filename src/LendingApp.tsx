@@ -802,11 +802,8 @@ async function createLoanContractPdf(input: ContractPdfInput) {
   y += tableHeaderHeight
   const footerHeight = 16
   const tableRowHeight = 8
-  const scheduleContinues = () => {
-    const remainingHeight = pageHeight - footerHeight - y
-    return remainingHeight < tableRowHeight
-  }
   const startSchedulePage = () => {
+    drawPageFooter()
     pdf.addPage()
     y = 22
     pdf.setFillColor(239, 244, 237)
@@ -819,8 +816,16 @@ async function createLoanContractPdf(input: ContractPdfInput) {
     pdf.text('AMOUNT DUE', pageWidth - margin - 4, y + 4.7, { align: 'right' })
     y += tableHeaderHeight
   }
+  const drawPageFooter = () => {
+    pdf.setDrawColor(225, 232, 223)
+    pdf.line(margin, pageHeight - 11, margin + contentWidth, pageHeight - 11)
+    pdf.setFont('helvetica', 'normal')
+    pdf.setFontSize(6)
+    pdf.setTextColor(125, 137, 127)
+    pdf.text('Projected terms remain subject to lender approval and actual disbursement.', margin, pageHeight - 6)
+  }
   input.schedule.forEach((payment, index) => {
-    if (scheduleContinues()) startSchedulePage()
+    if (index > 0 && index % 20 === 0) startSchedulePage()
     const rowHeight = tableRowHeight
     if (index % 2 === 1) {
       pdf.setFillColor(250, 251, 249)
@@ -905,12 +910,7 @@ async function createLoanContractPdf(input: ContractPdfInput) {
     : 'Your signature and submission date/time are recorded when you submit.'
   pdf.text(pdf.splitTextToSize(signatureNote, contentWidth - 86), margin + 78, y + 22)
 
-  pdf.setDrawColor(225, 232, 223)
-  pdf.line(margin, pageHeight - 11, margin + contentWidth, pageHeight - 11)
-  pdf.setFont('helvetica', 'normal')
-  pdf.setFontSize(6)
-  pdf.setTextColor(125, 137, 127)
-  pdf.text('Projected terms remain subject to lender approval and actual disbursement.', margin, pageHeight - 6)
+  drawPageFooter()
 
   return pdf.output('blob')
 }
