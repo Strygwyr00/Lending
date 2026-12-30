@@ -128,7 +128,7 @@ alter table public.loans
           (term_code ~ '_weeks?$' and payment_frequency = 'weekly' and term_months = 1)
           or (
             term_code ~ '_months?$'
-            and payment_frequency = 'every_15_days'
+            and payment_frequency in ('every_15_days', 'fifteenth', 'monthly')
             and term_months = cast(substring(term_code from '^([0-9]+)_') as integer)
           )
         )
