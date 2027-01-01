@@ -507,6 +507,22 @@ function localDateInputValue() {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
 }
 
+function localPaymentTimestamp(dateValue: string) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue)
+  if (!parts) throw new Error('Unable to determine the payment date.')
+  const now = new Date()
+  const date = new Date(
+    Number(parts[1]),
+    Number(parts[2]) - 1,
+    Number(parts[3]),
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    now.getMilliseconds(),
+  )
+  return date.toISOString()
+}
+
 function addMonthsClamped(date: Date, months: number) {
   const monthIndex = date.getUTCFullYear() * 12 + date.getUTCMonth() + months
   const year = Math.floor(monthIndex / 12)
@@ -2755,7 +2771,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         paymentRows.push({
           loan_id: selected.id,
           amount: centsToInput(allocatedCents),
-          payment_date: `${paymentDate}T12:00:00.000Z`,
+          payment_date: localPaymentTimestamp(paymentDate),
           scheduled_due_date: scheduled.dueDate,
           reference: null,
           proof_path: proofPath,
@@ -3627,7 +3643,7 @@ function PaymentHistoryTable({
                   >
                     <td><span className="applicant-cell"><i>{client ? initials(client.first_name, client.last_name) : '?'}</i><span><b>{client ? `${client.first_name} ${client.last_name}` : 'Client record unavailable'}</b><small>{client?.email ?? 'Client email unavailable'}</small><small className="payment-client-id">{payment.loan_id}</small></span></span></td>
                     <td><b className="payment-amount">{pesos(payment.amount)}</b></td>
-                    <td>{new Date(payment.payment_date).toLocaleString('en-PH', { day: 'numeric', month: 'short', year: '2-digit', hour: 'numeric', minute: '2-digit' })}</td>
+                    <td>{new Date(payment.payment_date).toLocaleString('en-PH', { day: 'numeric', month: 'short', year: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' })}</td>
                     <td>{payment.scheduled_due_date ? formatDateOnly(payment.scheduled_due_date) : 'Unscheduled'}</td>
                     <td title={payment.reference || undefined}>{payment.reference || '—'}</td>
                     <td>{payment.proof_path
