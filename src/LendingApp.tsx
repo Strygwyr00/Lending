@@ -3010,7 +3010,8 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
               loading={loading}
               onOpen={openDetails}
               title="Recent applications"
-              onViewAll={() => setView('Applications')}
+              onViewAll={() => setView('Clients')}
+              viewAllLabel="View clients"
               showDueDate
               nextDuePayments={nextDuePaymentsByLoanId}
               dueDatesLoading={duePaymentsLoading}
@@ -3263,6 +3264,7 @@ function ApplicationTable({
   onOpen,
   title,
   onViewAll,
+  viewAllLabel = 'View all',
   query,
   onQueryChange,
   onRefresh,
@@ -3277,6 +3279,7 @@ function ApplicationTable({
   onOpen: (application: LoanRecord) => void
   title: string
   onViewAll?: () => void
+  viewAllLabel?: string
   query?: string
   onQueryChange?: (value: string) => void
   onRefresh?: () => void
@@ -3383,7 +3386,7 @@ function ApplicationTable({
             </select>
           </label>
           {onRefresh && <button className="refresh-button" onClick={onRefresh}>Refresh</button>}
-          {onViewAll && <button className="text-button" onClick={onViewAll}>View all <ArrowRight size={14} /></button>}
+          {onViewAll && <button className="text-button" onClick={onViewAll}>{viewAllLabel} <ArrowRight size={14} /></button>}
         </div>
       </div>
       <div className="table-scroll">
