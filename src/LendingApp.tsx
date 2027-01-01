@@ -502,6 +502,10 @@ function formatDateOnly(value: string, options: Intl.DateTimeFormatOptions = { d
   return date ? date.toLocaleDateString('en-PH', { ...options, timeZone: 'UTC' }) : value
 }
 
+function paymentReceiptReference(paymentId: string) {
+  return `RCPT-${paymentId.replaceAll('-', '').slice(0, 12).toUpperCase()}`
+}
+
 function localDateInputValue() {
   const today = new Date()
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
@@ -3673,7 +3677,7 @@ function PaymentHistoryTable({
                     <td><b className="payment-amount">{pesos(payment.amount)}</b></td>
                     <td>{new Date(payment.payment_date).toLocaleString('en-PH', { day: 'numeric', month: 'short', year: '2-digit', hour: 'numeric', minute: '2-digit', second: '2-digit' })}</td>
                     <td>{payment.scheduled_due_date ? formatDateOnly(payment.scheduled_due_date) : 'Unscheduled'}</td>
-                    <td title={payment.reference || undefined}>{payment.reference || '—'}</td>
+                    <td title={payment.reference || undefined}><code>{paymentReceiptReference(payment.id)}</code></td>
                     <td>{payment.proof_path
                       ? <button className="payment-open-button payment-proof-link" type="button" aria-label={`View proof for ${payment.loan_id}`} onClick={(event) => { event.stopPropagation(); onViewProof(payment) }}>Attached</button>
                       : <span className="payment-proof-status">None</span>}</td>
