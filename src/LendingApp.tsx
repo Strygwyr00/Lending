@@ -145,6 +145,25 @@ type DueReminder = {
   daysUntilDue: number
 }
 
+type ApplicationSortOption =
+  | 'newest'
+  | 'oldest'
+  | 'nearest-due'
+  | 'overdue'
+  | 'most-paid'
+  | 'least-paid'
+  | 'largest-loan'
+  | 'smallest-loan'
+  | 'status'
+
+type PaymentSortOption =
+  | 'paid-newest'
+  | 'paid-oldest'
+  | 'amount-largest'
+  | 'amount-smallest'
+  | 'due-nearest'
+  | 'borrower'
+
 type ClientPortalPayment = {
   amount: string
   payment_date: string
@@ -3013,6 +3032,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
             nextDuePayments={nextDuePaymentsByLoanId}
             dueDatesLoading={duePaymentsLoading}
             dueDatesError={duePaymentsError}
+            duePaymentRecords={duePaymentRecords}
           />
         )}
 
@@ -3250,6 +3270,7 @@ function ApplicationTable({
   nextDuePayments,
   dueDatesLoading = false,
   dueDatesError = '',
+  duePaymentRecords = [],
 }: {
   applications: LoanRecord[]
   loading: boolean
@@ -3263,8 +3284,78 @@ function ApplicationTable({
   nextDuePayments?: Map<string, DueReminder>
   dueDatesLoading?: boolean
   dueDatesError?: string
+  duePaymentRecords?: DuePaymentRecord[]
 }) {
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null)
+  const [sortOption, setSortOption] = useState<ApplicationSortOption>('newest')
+
+  const sortedApplications = useMemo(() => {
+    const records = [...applications]
+    const paidInstallmentCounts = new Map<string, number>()
+
+    for (const application of records) {
+      if (!application.disbursed_at) continue
+      const interest = calculateInterestCents(
+        application.principal_amount,
+        application.interest_rate,
+        application.term_months,
+        application.term_code,
+        application.interest_basis,
+      )
+      const total = decimalToCents(application.principal_amount) + interest
+      const schedule = createPaymentSchedule(
+        application.disbursed_at,
+        application.payment_frequency,
+        application.payment_day,
+        application.term_months,
+        application.term_code,
+        total,
+        application.schedule_version,
+      )
+      const paidByDueDate = new Map<string, bigint>()
+      for (const payment of duePaymentRecords) {
+        if (payment.loan_id !== application.id || !payment.scheduled_due_date) continue
+        paidByDueDate.set(
+          payment.scheduled_due_date,
+          (paidByDueDate.get(payment.scheduled_due_date) ?? 0n) + decimalToCents(payment.amount),
+        )
+      }
+      paidInstallmentCounts.set(application.id, schedule.filter((scheduled) =>
+        (paidByDueDate.get(scheduled.dueDate) ?? 0n) >= scheduled.amountCents
+      ).length)
+    }
+
+    const statusOrder: Record<ClientStatus, number> = { pending: 0, approved: 1, rejected: 2 }
+    const dueTime = (application: LoanRecord) => {
+      const due = nextDuePayments?.get(application.id)
+      return due ? due.daysUntilDue : Number.POSITIVE_INFINITY
+    }
+
+    records.sort((left, right) => {
+      switch (sortOption) {
+        case 'oldest':
+          return left.created_at.localeCompare(right.created_at)
+        case 'nearest-due':
+          return dueTime(left) - dueTime(right)
+        case 'overdue':
+          return (nextDuePayments?.get(left.id)?.daysUntilDue ?? 0) - (nextDuePayments?.get(right.id)?.daysUntilDue ?? 0)
+        case 'most-paid':
+          return (paidInstallmentCounts.get(right.id) ?? 0) - (paidInstallmentCounts.get(left.id) ?? 0)
+        case 'least-paid':
+          return (paidInstallmentCounts.get(left.id) ?? 0) - (paidInstallmentCounts.get(right.id) ?? 0)
+        case 'largest-loan':
+          return decimalToCents(right.principal_amount) > decimalToCents(left.principal_amount) ? 1 : -1
+        case 'smallest-loan':
+          return decimalToCents(left.principal_amount) > decimalToCents(right.principal_amount) ? 1 : -1
+        case 'status':
+          return statusOrder[left.clients.status] - statusOrder[right.clients.status]
+        case 'newest':
+        default:
+          return right.created_at.localeCompare(left.created_at)
+      }
+    })
+    return records
+  }, [applications, duePaymentRecords, nextDuePayments, sortOption])
 
   function openApplication(application: LoanRecord) {
     setSelectedApplicationId(application.id)
@@ -3277,6 +3368,20 @@ function ApplicationTable({
         <div><p className="eyebrow">Client records</p><h2>{title}</h2></div>
         <div className="panel-tools">
           {onQueryChange && <label className="search-control"><Search size={16} /><input value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="Search applicants" /></label>}
+          <label className="sort-control">
+            <SlidersHorizontal size={14} />
+            <select value={sortOption} onChange={(event) => setSortOption(event.target.value as ApplicationSortOption)} aria-label="Sort applications">
+              <option value="newest">Newest submitted</option>
+              <option value="oldest">Oldest submitted</option>
+              <option value="nearest-due">Nearest due date</option>
+              <option value="overdue">Overdue first</option>
+              <option value="most-paid">Most paid installments</option>
+              <option value="least-paid">Least paid installments</option>
+              <option value="largest-loan">Largest loan</option>
+              <option value="smallest-loan">Smallest loan</option>
+              <option value="status">Application status</option>
+            </select>
+          </label>
           {onRefresh && <button className="refresh-button" onClick={onRefresh}>Refresh</button>}
           {onViewAll && <button className="text-button" onClick={onViewAll}>View all <ArrowRight size={14} /></button>}
         </div>
@@ -3285,7 +3390,7 @@ function ApplicationTable({
         <table className="application-table">
           <thead><tr><th>Applicant</th><th>Loan / payment ref</th><th>Loan request</th><th>Payment schedule</th><th>Submitted</th>{showDueDate && <th>Next payment due</th>}<th>Review status</th></tr></thead>
           <tbody>
-            {loading ? <tr><td className="table-message" colSpan={showDueDate ? 7 : 6}>Loading secure records…</td></tr> : applications.map((application) => {
+            {loading ? <tr><td className="table-message" colSpan={showDueDate ? 7 : 6}>Loading secure records…</td></tr> : sortedApplications.map((application) => {
               const { clients: client } = application
               const nextDue = nextDuePayments?.get(application.id)
               return (
@@ -3415,12 +3520,51 @@ function PaymentHistoryTable({
   onOpen: (application: LoanRecord) => void
   onViewProof: (payment: PaymentRecord) => void
 }) {
+  const [sortOption, setSortOption] = useState<PaymentSortOption>('paid-newest')
+  const sortedPayments = useMemo(() => {
+    const records = [...payments]
+    records.sort((left, right) => {
+      switch (sortOption) {
+        case 'paid-oldest':
+          return left.payment_date.localeCompare(right.payment_date)
+        case 'amount-largest':
+          return decimalToCents(right.amount) > decimalToCents(left.amount) ? 1 : -1
+        case 'amount-smallest':
+          return decimalToCents(left.amount) > decimalToCents(right.amount) ? 1 : -1
+        case 'due-nearest':
+          return (left.scheduled_due_date ?? '9999-12-31').localeCompare(right.scheduled_due_date ?? '9999-12-31')
+        case 'borrower': {
+          const leftClient = applicationsById.get(left.loan_id)?.clients
+          const rightClient = applicationsById.get(right.loan_id)?.clients
+          return `${leftClient?.last_name ?? ''} ${leftClient?.first_name ?? ''}`.localeCompare(
+            `${rightClient?.last_name ?? ''} ${rightClient?.first_name ?? ''}`,
+          )
+        }
+        case 'paid-newest':
+        default:
+          return right.payment_date.localeCompare(left.payment_date)
+      }
+    })
+    return records
+  }, [applicationsById, payments, sortOption])
+
   return (
     <section className="applications-panel">
       <div className="panel-heading">
         <div><p className="eyebrow">Payment records</p><h2>Payment history</h2></div>
         <div className="panel-tools">
           <label className="search-control"><Search size={16} /><input value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="Search name or reference" /></label>
+          <label className="sort-control">
+            <SlidersHorizontal size={14} />
+            <select value={sortOption} onChange={(event) => setSortOption(event.target.value as PaymentSortOption)} aria-label="Sort payments">
+              <option value="paid-newest">Most recently paid</option>
+              <option value="paid-oldest">Oldest paid</option>
+              <option value="amount-largest">Largest amount</option>
+              <option value="amount-smallest">Smallest amount</option>
+              <option value="due-nearest">Nearest due date</option>
+              <option value="borrower">Borrower name</option>
+            </select>
+          </label>
           <button className="refresh-button" onClick={onRefresh}>Refresh</button>
         </div>
       </div>
@@ -3431,7 +3575,7 @@ function PaymentHistoryTable({
           <tbody>
             {loading
               ? <tr><td className="table-message" colSpan={6}>Loading payment records…</td></tr>
-              : payments.map((payment) => {
+              : sortedPayments.map((payment) => {
                 const application = applicationsById.get(payment.loan_id)
                 const client = application?.clients
                 return (

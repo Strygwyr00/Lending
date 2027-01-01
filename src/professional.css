@@ -295,6 +295,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .search-control { width: 195px; height: 35px; padding: 0 9px; display: flex; align-items: center; gap: 7px; border: 1px solid #e5e9e2; border-radius: 6px; color: #98a198; }
 .search-control input { width: 100%; border: 0; outline: 0; background: transparent; color: #445348; font-size: 9px; }
 .search-control input::placeholder { color: #a4aca4; }
+.sort-control { height: 35px; padding: 0 8px; display: flex; align-items: center; gap: 6px; border: 1px solid #e5e9e2; border-radius: 6px; color: #98a198; background: #fff; }
+.sort-control select { max-width: 145px; border: 0; outline: 0; background: transparent; color: #445348; font-size: 9px; cursor: pointer; }
 .refresh-button { border: 0; background: transparent; color: #57705d; font-size: 9px; font-weight: 600; }
 .text-button { font-size: 9px; white-space: nowrap; }
 .table-scroll { overflow-x: auto; }
@@ -645,6 +647,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .search-control { width: 128px; height: 31px; padding-inline: 6px; gap: 4px; }
   .search-control svg { width: 13px; }
   .search-control input { font-size: 8px; }
+  .sort-control { height: 31px; padding-inline: 6px; }
+  .sort-control select { max-width: 112px; font-size: 8px; }
   .refresh-button { font-size: 8px; }
   .application-table th { padding-inline: 9px; font-size: 7px; }
   .application-table th:first-child, .application-table td:first-child { padding-left: 11px; }
