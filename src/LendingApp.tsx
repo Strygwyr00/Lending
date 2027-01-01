@@ -2980,11 +2980,38 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
                   <header><span className="due-reminder-icon"><Clock3 size={18} /></span><div><h2 id="due-reminders-title">Payment deadlines need attention</h2><p>{dueReminders.length} unpaid installment{dueReminders.length === 1 ? '' : 's'} due within {dueSoonDays} days or overdue.</p></div></header>
                   <ul>{dueReminders.slice(0, 8).map((reminder) => (
                     <li key={`${reminder.application.id}-${reminder.dueDate}`}>
-                      <button type="button" onClick={() => { void openDetails(reminder.application) }}>
-                        <span><b>{reminder.application.clients.full_name}</b><small>{reminder.application.id} · due {formatDateOnly(reminder.dueDate)}</small></span>
-                        <strong>{formatCents(reminder.remainingCents)}</strong>
-                        <i className={reminder.daysUntilDue < 0 ? 'overdue' : ''}>{reminder.daysUntilDue < 0 ? `${Math.abs(reminder.daysUntilDue)}d overdue` : reminder.daysUntilDue === 0 ? 'Due today' : `Due in ${reminder.daysUntilDue}d`}</i>
-                      </button>
+                      <div className="due-reminder-row">
+                        <button className="due-reminder-details" type="button" onClick={() => { void openDetails(reminder.application) }}>
+                          <span><b>{reminder.application.clients.full_name}</b><small>{reminder.application.id} · due {formatDateOnly(reminder.dueDate)}</small></span>
+                          <strong>{formatCents(reminder.remainingCents)}</strong>
+                          <i className={reminder.daysUntilDue < 0 ? 'overdue' : ''}>{reminder.daysUntilDue < 0 ? `${Math.abs(reminder.daysUntilDue)}d overdue` : reminder.daysUntilDue === 0 ? 'Due today' : `Due in ${reminder.daysUntilDue}d`}</i>
+                        </button>
+                        <button
+                          className="due-reminder-email"
+                          type="button"
+                          disabled={
+                            reminderSendingId === reminder.application.id
+                            || !reminder.application.clients.email
+                            || !reminder.application.contract_path
+                          }
+                          title={
+                            !reminder.application.clients.email
+                              ? 'Add a client email address before sending a reminder'
+                              : !reminder.application.contract_path
+                                ? 'A signed contract is required to attach'
+                                : 'Send this client a payment reminder email'
+                          }
+                          onClick={() => { void sendPaymentReminder(reminder.application.id) }}
+                        >
+                          <Mail size={13} />
+                          {reminderSendingId === reminder.application.id ? 'Sending…' : 'Email reminder'}
+                        </button>
+                      </div>
+                      {reminderFeedback?.loanId === reminder.application.id && (
+                        <p className={reminderFeedback.status === 'error' ? 'form-error due-reminder-feedback' : 'due-reminder-feedback'} role={reminderFeedback.status === 'error' ? 'alert' : 'status'}>
+                          {reminderFeedback.message}
+                        </p>
+                      )}
                     </li>
                   ))}</ul>
                   {dueReminders.length > 8 && <small className="due-reminder-more">Showing 8 of {dueReminders.length} outstanding due dates.</small>}

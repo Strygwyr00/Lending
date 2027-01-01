@@ -259,9 +259,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .due-reminders h2 { margin: 0; color: #79453c; font-size: 11px; }
 .due-reminders header p { margin: 4px 0 0; color: #9c7166; font-size: 9px; }
 .due-reminders ul { display: grid; gap: 5px; margin: 11px 0 0; padding: 0; list-style: none; }
-.due-reminders li button { width: 100%; min-height: 43px; padding: 7px 9px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 13px; border: 1px solid #f1e0da; border-radius: 6px; background: #fff; text-align: left; }
-.due-reminders li button:hover { border-color: #dfb4a8; background: #fffdfc; }
-.due-reminders li button > span { min-width: 0; display: grid; gap: 3px; }
+.due-reminder-row { display: flex; align-items: stretch; gap: 6px; }
+.due-reminder-details { flex: 1; min-width: 0; min-height: 43px; padding: 7px 9px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 13px; border: 1px solid #f1e0da; border-radius: 6px; background: #fff; text-align: left; }
+.due-reminder-details:hover { border-color: #dfb4a8; background: #fffdfc; }
+.due-reminder-details > span { min-width: 0; display: grid; gap: 3px; }
+.due-reminder-email { min-height: 43px; padding: 7px 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #d9e5d6; border-radius: 6px; background: #eef5ec; color: #526e54; font-size: 8px; font-weight: 700; white-space: nowrap; }
+.due-reminder-email:hover:not(:disabled) { border-color: #b8ccb4; background: #e4eee1; }
+.due-reminder-email:disabled { cursor: not-allowed; opacity: .55; }
+.due-reminder-feedback { margin: 4px 2px 0; color: #52704f; font-size: 8px; }
 .due-reminders li b { overflow: hidden; color: #514840; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .due-reminders li small { color: #9b8981; font-size: 8px; }
 .due-reminders li strong { color: #754d3b; font-size: 9px; }
@@ -689,7 +694,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .scheduled-payment-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .payment-entry-grid { grid-template-columns: 1fr; }
   .due-reminders { padding: 12px; }
-  .due-reminders li button { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .due-reminder-row { align-items: stretch; }
+  .due-reminder-details { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .due-reminder-email { padding-inline: 8px; }
   .due-reminders li i { grid-column: 2; grid-row: 2; }
   .due-reminders li strong { grid-column: 2; grid-row: 1; }
   .dialog-footer-actions-row, .dialog-footer-record-actions { gap: 5px; }
