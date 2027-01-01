@@ -2732,19 +2732,6 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       setPaymentError('The remaining installment amount must be greater than zero.')
       return false
     }
-    const selectedSchedule = input.scheduledPayments.find((scheduled) => scheduled.dueDate === input.dueDate)
-    if (selectedSchedule) {
-      const selectedPaidCents = payments
-        .filter((payment) => payment.scheduled_due_date === selectedSchedule.dueDate)
-        .reduce((total, payment) => total + decimalToCents(payment.amount), 0n)
-      const selectedRemainingCents = selectedPaidCents >= selectedSchedule.amountCents
-        ? 0n
-        : selectedSchedule.amountCents - selectedPaidCents
-      if (selectedRemainingCents > 0n && decimalToCents(paymentAmount) < selectedRemainingCents) {
-        setPaymentError(`The minimum payment for this installment is ${formatCents(selectedRemainingCents)}.`)
-        return false
-      }
-    }
     if (!parseDateOnly(input.paymentDate)) {
       setPaymentError('Enter a valid payment date.')
       return false
@@ -3890,7 +3877,7 @@ function ScheduledPaymentItem({
             <button type="button" onClick={() => { void viewOwnerPaymentQr('GoTyme') }}><QrCode size={13} /> View GoTyme</button>
           </div>
           <div className="payment-entry-grid">
-            <label className="field">Actual payment amount<div className="payment-amount-input"><span aria-hidden="true">₱</span><input required inputMode="decimal" type="number" min={centsToInput(remainingCents)} max={centsToInput(remainingLoanCents)} step="0.01" value={amount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => { setAmount(event.target.value); setError('') }} /></div></label>
+            <label className="field">Actual payment amount<div className="payment-amount-input"><span aria-hidden="true">₱</span><input required inputMode="decimal" type="number" min="0.01" max={centsToInput(remainingLoanCents)} step="0.01" value={amount} onWheel={(event) => { event.preventDefault(); event.currentTarget.blur() }} onChange={(event) => { setAmount(event.target.value); setError('') }} /></div></label>
             <label className="field">Payment date<input required type="date" value={paymentDate} onChange={(event) => { setPaymentDate(event.target.value); setError('') }} /></label>
           </div>
           <label className="field payment-proof-field">Payment proof (JPG, PNG, WEBP, PDF)<input ref={proofInput} required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => chooseProof(event.target.files?.[0])} /></label>
