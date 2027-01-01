@@ -2068,6 +2068,12 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
     status: 'success' | 'error'
     message: string
   } | null>(null)
+  const [receiptSendingId, setReceiptSendingId] = useState<string | null>(null)
+  const [receiptFeedback, setReceiptFeedback] = useState<{
+    paymentId: string
+    status: 'success' | 'error'
+    message: string
+  } | null>(null)
   const [documentLinks, setDocumentLinks] = useState<DocumentLinks | null>(null)
   const [documentError, setDocumentError] = useState('')
   const [notes, setNotes] = useState<ClientNote[]>([])
@@ -2482,6 +2488,7 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       if (!data?.sent || !data.recipient) {
         throw new Error('The email service did not confirm that the reminder was sent.')
       }
+
       setReminderFeedback({
         loanId,
         status: 'success',
@@ -2497,6 +2504,37 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
       return false
     } finally {
       setReminderSendingId(null)
+    }
+  }
+
+  async function sendPaymentReceipt(paymentId: string): Promise<boolean> {
+    if (!supabase) return false
+    setReceiptSendingId(paymentId)
+    setReceiptFeedback(null)
+    try {
+      const { data, error } = await supabase.functions.invoke<{ sent: boolean; recipient: string }>(
+        'payment-receipt',
+        { body: { paymentId } },
+      )
+      if (error) throw new Error(await getFunctionErrorMessage(error))
+      if (!data?.sent || !data.recipient) {
+        throw new Error('The email service did not confirm that the receipt was sent.')
+      }
+      setReceiptFeedback({
+        paymentId,
+        status: 'success',
+        message: `Payment receipt sent to ${data.recipient}.`,
+      })
+      return true
+    } catch (cause) {
+      setReceiptFeedback({
+        paymentId,
+        status: 'error',
+        message: getErrorMessage(cause, 'Unable to send the payment receipt.'),
+      })
+      return false
+    } finally {
+      setReceiptSendingId(null)
     }
   }
 
@@ -3171,12 +3209,15 @@ function AdminDashboard({ session, onSignOut }: { session: Session; onSignOut: (
         updating={updating}
         reminderSending={reminderSendingId === selected.id}
         reminderFeedback={reminderFeedback?.loanId === selected.id ? reminderFeedback : null}
+        receiptSendingId={receiptSendingId}
+        receiptFeedback={receiptFeedback}
         onClose={() => setSelected(null)}
         onStatusChange={(status, interestRate) => updateStatus(status, interestRate ?? null)}
         onRecordDisbursement={recordDisbursement}
         onAddNote={addClientNote}
         onRecordPayment={addScheduledPayment}
         onSendPaymentReminder={sendPaymentReminder}
+        onSendPaymentReceipt={sendPaymentReceipt}
         onArchive={() => { void archiveClient() }}
         onRestore={() => { void restoreClient() }}
       />}
@@ -3668,7 +3709,10 @@ function ScheduledPaymentItem({
   paymentRecords,
   proofLinks,
   disabled,
+  receiptSendingId,
+  receiptFeedback,
   onRecordPayment,
+  onSendPaymentReceipt,
 }: {
   scheduledPayment: ScheduledPayment
   scheduledPayments: ScheduledPayment[]
@@ -3677,7 +3721,10 @@ function ScheduledPaymentItem({
   paymentRecords: PaymentRecord[]
   proofLinks: Record<string, string>
   disabled: boolean
+  receiptSendingId: string | null
+  receiptFeedback: { paymentId: string; status: 'success' | 'error'; message: string } | null
   onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
+  onSendPaymentReceipt: (paymentId: string) => Promise<boolean>
 }) {
   const [proof, setProof] = useState<File | null>(null)
   const installmentPayments = paymentRecords.filter((payment) => payment.scheduled_due_date === scheduledPayment.dueDate)
@@ -3812,11 +3859,27 @@ function ScheduledPaymentItem({
                 <b>{pesos(payment.amount)}</b>
                 <small>{formatDateOnly(payment.payment_date.slice(0, 10), { day: 'numeric', month: 'short', year: 'numeric' })}</small>
               </span>
-              {proofLinks[payment.id]
-                ? <a href={proofLinks[payment.id]} target="_blank" rel="noreferrer"><FileCheck2 size={13} /> View payment proof</a>
-                : <small>{payment.proof_path ? 'Proof link unavailable' : 'No proof attached'}</small>}
+              <span className="payment-receipt-actions">
+                {proofLinks[payment.id]
+                  ? <a href={proofLinks[payment.id]} target="_blank" rel="noreferrer"><FileCheck2 size={13} /> View payment proof</a>
+                  : <small>{payment.proof_path ? 'Proof link unavailable' : 'No proof attached'}</small>}
+                <button
+                  className="invoice-download-button payment-receipt-email"
+                  type="button"
+                  disabled={receiptSendingId === payment.id}
+                  onClick={() => { void onSendPaymentReceipt(payment.id) }}
+                >
+                  <Mail size={13} />
+                  {receiptSendingId === payment.id ? 'Sending receipt…' : 'Email receipt'}
+                </button>
+              </span>
             </div>
           ))}
+          {receiptFeedback && installmentPayments.some((payment) => payment.id === receiptFeedback.paymentId) && (
+            <p className={receiptFeedback.status === 'error' ? 'form-error payment-receipt-feedback' : 'documents-loading payment-receipt-feedback'} role={receiptFeedback.status === 'error' ? 'alert' : 'status'}>
+              {receiptFeedback.message}
+            </p>
+          )}
         </div>
       )}
       {remainingCents > 0n && (
@@ -3857,12 +3920,15 @@ function ApplicationDialog({
   updating,
   reminderSending,
   reminderFeedback,
+  receiptSendingId,
+  receiptFeedback,
   onClose,
   onStatusChange,
   onRecordDisbursement,
   onAddNote,
   onRecordPayment,
   onSendPaymentReminder,
+  onSendPaymentReceipt,
   onArchive,
   onRestore,
 }: {
@@ -3882,12 +3948,15 @@ function ApplicationDialog({
   updating: boolean
   reminderSending: boolean
   reminderFeedback: { status: 'success' | 'error'; message: string } | null
+  receiptSendingId: string | null
+  receiptFeedback: { paymentId: string; status: 'success' | 'error'; message: string } | null
   onClose: () => void
   onStatusChange: (status: Exclude<ClientStatus, 'pending'>, interestRate?: string | null) => Promise<boolean>
   onRecordDisbursement: (disbursedAt: string, proof: File) => Promise<boolean>
   onAddNote: (note: string) => Promise<boolean>
   onRecordPayment: (payment: NewScheduledPayment) => Promise<boolean>
   onSendPaymentReminder: (loanId: string) => Promise<boolean>
+  onSendPaymentReceipt: (paymentId: string) => Promise<boolean>
   onArchive: () => void
   onRestore: () => void
 }) {
@@ -4324,7 +4393,10 @@ function ApplicationDialog({
                     paymentRecords={payments}
                     proofLinks={paymentProofLinks}
                     disabled={paymentsLoading || Boolean(paymentLoadError)}
+                    receiptSendingId={receiptSendingId}
+                    receiptFeedback={receiptFeedback}
                     onRecordPayment={onRecordPayment}
+                    onSendPaymentReceipt={onSendPaymentReceipt}
                   />)}</ol>
                 </details>
               </>
