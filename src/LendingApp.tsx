@@ -3852,7 +3852,7 @@ function ScheduledPaymentItem({
               </span>
               <span className="payment-receipt-actions">
                 {proofLinks[payment.id]
-                  ? <a href={proofLinks[payment.id]} target="_blank" rel="noreferrer"><FileCheck2 size={13} /> View payment proof</a>
+                  ? <a href={proofLinks[payment.id]} target="_blank" rel="noreferrer"><FileCheck2 size={13} /> Proof</a>
                   : <small>{payment.proof_path ? 'Proof link unavailable' : 'No proof attached'}</small>}
                 <button
                   className="invoice-download-button payment-receipt-email"
@@ -3861,7 +3861,7 @@ function ScheduledPaymentItem({
                   onClick={() => { void onSendPaymentReceipt(payment.id) }}
                 >
                   <Mail size={13} />
-                  {receiptSendingId === payment.id ? 'Sending receipt…' : 'Email receipt'}
+                  {receiptSendingId === payment.id ? 'Sending…' : 'Receipt'}
                 </button>
               </span>
             </div>
