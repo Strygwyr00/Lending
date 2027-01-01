@@ -466,8 +466,34 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .payment-receipt-row small { color: #929d93; font-size: 8px; }
 .payment-receipt-row a { display: inline-flex; align-items: center; gap: 4px; color: #52785b; font-weight: 600; text-decoration: none; }
 .payment-receipt-row a:hover { color: var(--green-dark); text-decoration: underline; }
-.payment-receipt-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; }
-.payment-receipt-email { min-height: 27px; padding-inline: 8px; }
+.payment-receipt-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.payment-receipt-email.invoice-download-button {
+  min-height: 18px;
+  padding: 1px 5px;
+  gap: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: #52785b;
+  font-size: 8px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.payment-receipt-email.invoice-download-button:hover:not(:disabled) {
+  transform: none;
+  background: #eef5ec;
+  box-shadow: none;
+  color: var(--green-dark);
+}
+.payment-receipt-email.invoice-download-button:disabled {
+  opacity: .55;
+}
+.payment-receipt-email.invoice-download-button svg {
+  width: 11px;
+  height: 11px;
+}
 .payment-receipt-feedback { margin: 0 2px; text-align: right; }
 .scheduled-payment-form { margin-top: 9px; padding: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; border: 1px solid #edf0ea; border-radius: 6px; background: #fbfcfa; }
 .payment-entry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
